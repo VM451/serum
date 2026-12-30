@@ -1,19 +1,22 @@
 package org.serum.reference;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.util.Log;
-import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import androidx.core.widget.TextViewCompat;
+
+import com.google.android.material.R;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -33,22 +36,34 @@ final class ViewRenderer {
         void sendToggle(String node, boolean checked);
     }
 
+    interface ToolbarHost {
+        void updateToolbar(String title, List<AppShell.ToolbarAction> actions, boolean showBack);
+    }
+
     private final ViewStore store;
     private final InputViews inputs;
+    private final NavigationViews navigation;
     private final ModalPresenter modals;
+    private ToolbarHost toolbarHost;
 
     ViewRenderer(Context context, EventSink sink) {
         this.store = new ViewStore(context, sink);
         this.inputs = new InputViews(store);
+        this.navigation = new NavigationViews(store);
         this.modals = new ModalPresenter(store);
     }
 
+    void setChrome(ToolbarHost toolbarHost, NavigationViews.ChromeSlots navSlots) {
+        this.toolbarHost = toolbarHost;
+        this.navigation.setChromeSlots(navSlots);
+    }
+
     String activeNavId() {
-        return inputs.activeNavId();
+        return navigation.activeNavId();
     }
 
     int activeNavDepth() {
-        return inputs.activeNavDepth();
+        return navigation.activeNavDepth();
     }
 
     boolean hasOpenDialog() {
@@ -63,32 +78,51 @@ final class ViewRenderer {
         modals.dismissDialog();
         store.clear();
         inputs.clear();
+        navigation.clear();
     }
 
     void renderRoot(LinearLayout container, JSONObject root) throws JSONException {
         Set<String> seenIds = new HashSet<>();
         String[] modalId = new String[1];
-        inputs.resetNav();
+        List<AppShell.ToolbarAction> actions = new ArrayList<>();
+        String[] explicitTitle = new String[1];
+        JSONObject rootProps = root.optJSONObject("props");
+        if (rootProps != null) {
+            String t = rootProps.optString("title", "");
+            if (!t.isEmpty()) explicitTitle[0] = t;
+        }
+        navigation.resetNav();
 
-        List<View> desired = renderChildren(root.getJSONArray("children"), seenIds, modalId);
+        List<View> desired = renderChildren(
+                root.getJSONArray("children"), seenIds, modalId, actions, explicitTitle);
         ViewStore.reconcile(container, desired);
+        navigation.finishFrame();
 
+        if (toolbarHost != null) {
+            String title = explicitTitle[0] != null ? explicitTitle[0]
+                    : navigation.activeNavTitle() != null ? navigation.activeNavTitle()
+                    : "Serum Reference";
+            toolbarHost.updateToolbar(title, actions, navigation.activeNavDepth() > 1);
+        }
         if (modalId[0] == null) modals.dismissDialog();
         store.retainAll(seenIds);
         inputs.retainAll(seenIds);
+        navigation.retainAll(seenIds);
     }
 
-    private List<View> renderChildren(JSONArray nodes, Set<String> seenIds, String[] modalId)
+    private List<View> renderChildren(JSONArray nodes, Set<String> seenIds, String[] modalId,
+                                      List<AppShell.ToolbarAction> actions, String[] explicitTitle)
             throws JSONException {
         List<View> out = new ArrayList<>();
         for (int i = 0; i < nodes.length(); i++) {
-            View child = renderNode(nodes.getJSONObject(i), seenIds, modalId);
+            View child = renderNode(nodes.getJSONObject(i), seenIds, modalId, actions, explicitTitle);
             if (child != null) out.add(child);
         }
         return out;
     }
 
-    private View renderNode(JSONObject node, Set<String> seenIds, String[] modalId)
+    private View renderNode(JSONObject node, Set<String> seenIds, String[] modalId,
+                            List<AppShell.ToolbarAction> actions, String[] explicitTitle)
             throws JSONException {
         String id = node.getString("id");
         String kind = node.getString("kind");
@@ -99,12 +133,12 @@ final class ViewRenderer {
         switch (kind) {
             case "root":
             case "stack":
-                return renderStack(id, kind, props, children, seenIds, modalId);
+                return renderStack(id, kind, props, children, seenIds, modalId, actions, explicitTitle);
             case "toolbar":
             case "menu":
-                return renderBar(id, kind, children, seenIds, modalId);
+                return promoteToolbarOrMenu(kind, props, children, seenIds, modalId, actions, explicitTitle);
             case "scroll":
-                return renderScroll(id, props, children, seenIds, modalId);
+                return renderScroll(id, props, children, seenIds, modalId, actions, explicitTitle);
             case "text":
                 return renderText(id, props);
             case "button":
@@ -119,7 +153,8 @@ final class ViewRenderer {
             case "picker":
                 return inputs.renderPicker(id, props);
             case "navigation":
-                return inputs.renderNavigation(id, props, renderChildren(children, seenIds, modalId));
+                return navigation.renderNavigation(
+                        id, props, renderChildren(children, seenIds, modalId, actions, explicitTitle));
             case "list":
                 return inputs.renderList(id, props);
             case "image":
@@ -134,7 +169,8 @@ final class ViewRenderer {
                 return null;
             case "sheet":
                 modalId[0] = id;
-                modals.showSheet(id, props, renderChildren(children, seenIds, modalId));
+                modals.showSheet(
+                        id, props, renderChildren(children, seenIds, modalId, actions, explicitTitle));
                 return null;
             case "custom":
                 return renderCustom(id, props);
@@ -143,8 +179,47 @@ final class ViewRenderer {
         }
     }
 
+    private View promoteToolbarOrMenu(String kind, JSONObject props, JSONArray children,
+                                      Set<String> seenIds, String[] modalId,
+                                      List<AppShell.ToolbarAction> actions, String[] explicitTitle)
+            throws JSONException {
+        if ("toolbar".equals(kind) && explicitTitle[0] == null) {
+            String title = props.optString("title", "");
+            if (!title.isEmpty()) explicitTitle[0] = title;
+        }
+        boolean defaultOverflow = "menu".equals(kind);
+        List<View> fallback = new ArrayList<>();
+        for (int i = 0; i < children.length(); i++) {
+            JSONObject child = children.getJSONObject(i);
+            String childKind = child.getString("kind");
+            if ("toolbarItem".equals(childKind) || "menuItem".equals(childKind)) {
+                String childId = child.getString("id");
+                JSONObject childProps = child.getJSONObject("props");
+                seenIds.add(childId);
+                boolean overflow = defaultOverflow || "menuItem".equals(childKind);
+                actions.add(new AppShell.ToolbarAction(
+                        childId,
+                        childProps.optString("label"),
+                        overflow,
+                        childProps.optBoolean("enabled", true),
+                        "destructive".equals(childProps.optString("role"))));
+            } else {
+                View rendered = renderNode(child, seenIds, modalId, actions, explicitTitle);
+                if (rendered != null) fallback.add(rendered);
+            }
+        }
+        if (fallback.isEmpty()) return null;
+        LinearLayout row = new LinearLayout(store.context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        ViewStore.reconcile(row, fallback);
+        ViewStore.applySpacing(row, true, store.dp(8));
+        return row;
+    }
+
     private View renderStack(String id, String kind, JSONObject props, JSONArray children,
-                             Set<String> seenIds, String[] modalId) throws JSONException {
+                             Set<String> seenIds, String[] modalId,
+                             List<AppShell.ToolbarAction> actions, String[] explicitTitle)
+            throws JSONException {
         boolean horizontal = "horizontal".equals(props.optString("direction"));
         int step = (int) Math.max(0, Math.min(props.optLong("spacing", 0), SPACING_DP.length - 1));
         int gap = store.dp(SPACING_DP[step]);
@@ -172,35 +247,16 @@ final class ViewRenderer {
             int pad = store.dp(16);
             inner.setPadding(pad, pad, pad, pad);
         }
-        ViewStore.reconcile(inner, renderChildren(children, seenIds, modalId));
+        ViewStore.reconcile(
+                inner, renderChildren(children, seenIds, modalId, actions, explicitTitle));
         ViewStore.applySpacing(inner, horizontal, gap);
         return wrapper;
     }
 
-    private View renderBar(String id, String kind, JSONArray children,
-                           Set<String> seenIds, String[] modalId) throws JSONException {
-        View wrapper = store.get(id, kind);
-        LinearLayout row;
-        if (wrapper == null) {
-            row = new LinearLayout(store.context);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            int pad = store.dp(4);
-            row.setPadding(pad, pad, pad, pad);
-            HorizontalScrollView scroll = new HorizontalScrollView(store.context);
-            scroll.setContentDescription("toolbar".equals(kind) ? "Toolbar" : "Menu");
-            scroll.addView(row);
-            wrapper = scroll;
-            store.put(id, kind, wrapper);
-        } else {
-            row = (LinearLayout) ((HorizontalScrollView) wrapper).getChildAt(0);
-        }
-        ViewStore.reconcile(row, renderChildren(children, seenIds, modalId));
-        ViewStore.applySpacing(row, true, store.dp(4));
-        return wrapper;
-    }
-
     private View renderScroll(String id, JSONObject props, JSONArray children,
-                              Set<String> seenIds, String[] modalId) throws JSONException {
+                              Set<String> seenIds, String[] modalId,
+                              List<AppShell.ToolbarAction> actions, String[] explicitTitle)
+            throws JSONException {
         String axis = props.optString("axis", "vertical");
         View wrapper = store.get(id, "scroll");
         LinearLayout inner;
@@ -229,7 +285,8 @@ final class ViewRenderer {
                     ? (LinearLayout) ((HorizontalScrollView) child).getChildAt(0)
                     : (LinearLayout) child;
         }
-        ViewStore.reconcile(inner, renderChildren(children, seenIds, modalId));
+        ViewStore.reconcile(
+                inner, renderChildren(children, seenIds, modalId, actions, explicitTitle));
         return wrapper;
     }
 
@@ -240,64 +297,71 @@ final class ViewRenderer {
             store.put(id, "text", view);
         }
         view.setText(props.optString("text"));
-        switch (props.optString("style", "body")) {
+        String style = props.optString("style", "body");
+        int appearanceAttr;
+        boolean secondaryColor = false;
+        switch (style) {
             case "title":
-                view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
-                view.setTypeface(Typeface.DEFAULT_BOLD);
+                appearanceAttr = R.attr.textAppearanceHeadlineMedium;
                 break;
             case "subtitle":
-                view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-                view.setTypeface(Typeface.DEFAULT);
+                appearanceAttr = R.attr.textAppearanceTitleLarge;
+                secondaryColor = true;
                 break;
             case "headline":
-                view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-                view.setTypeface(Typeface.DEFAULT_BOLD);
+                appearanceAttr = R.attr.textAppearanceTitleMedium;
                 break;
             case "caption":
-                view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                view.setTypeface(Typeface.DEFAULT);
-                break;
-            case "mono":
-                view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-                view.setTypeface(Typeface.MONOSPACE);
+                appearanceAttr = R.attr.textAppearanceBodySmall;
+                secondaryColor = true;
                 break;
             default:
-                view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                view.setTypeface(Typeface.DEFAULT);
+                appearanceAttr = R.attr.textAppearanceBodyLarge;
                 break;
         }
+        int resId = store.themeResId(appearanceAttr);
+        if (resId != 0) TextViewCompat.setTextAppearance(view, resId);
+        if ("mono".equals(style)) view.setTypeface(Typeface.MONOSPACE);
+        view.setTextColor(secondaryColor
+                ? store.themeColor(R.attr.colorOnSurfaceVariant, 0xFF40484B)
+                : store.themeColor(R.attr.colorOnSurface, 0xFF171C1E));
         return view;
     }
 
     private View renderButton(String id, String kind, JSONObject props) {
         String emphasis = props.optString("emphasis", "normal");
-        String cacheKind = kind + ":" + emphasis;
-        Button button = (Button) store.get(id, cacheKind);
+        String role = props.optString("role", "normal");
+        String cacheKind = kind + ":" + emphasis + ":" + role;
+        MaterialButton button = (MaterialButton) store.get(id, cacheKind);
         if (button == null) {
-            button = "quiet".equals(emphasis)
-                    ? new Button(store.context, null, android.R.attr.borderlessButtonStyle)
-                    : new Button(store.context);
+            boolean quiet = "quiet".equals(emphasis);
+            boolean primary = "primary".equals(role);
+            boolean destructive = "destructive".equals(role);
+            int styleAttr = quiet
+                    ? androidx.appcompat.R.attr.borderlessButtonStyle
+                    : (primary || destructive)
+                    ? R.attr.materialButtonStyle
+                    : R.attr.materialButtonTonalStyle;
+            button = new MaterialButton(store.context, null, styleAttr);
             button.setMinHeight(store.dp(48));
             button.setMinimumHeight(store.dp(48));
             button.setMinWidth(store.dp(48));
             button.setMinimumWidth(store.dp(48));
             button.setAllCaps(false);
+            if (destructive) {
+                if (quiet) {
+                    button.setTextColor(store.themeColor(R.attr.colorError, 0xFFBA1A1A));
+                } else {
+                    button.setBackgroundTintList(
+                            store.themeColorState(R.attr.colorError, 0xFFBA1A1A));
+                    button.setTextColor(store.themeColor(R.attr.colorOnError, 0xFFFFFFFF));
+                }
+            }
             button.setOnClickListener(v -> store.sink.send(NativeCore.EVENT_PRESS, id, null, 0, 0));
             store.put(id, cacheKind, button);
         }
         button.setText(props.optString("label"));
         button.setEnabled(props.optBoolean("enabled", true));
-        String role = props.optString("role", "normal");
-        if ("destructive".equals(role)) {
-            button.setTextColor(store.themeColor(android.R.attr.colorError, 0xFFB3261E));
-            button.setTypeface(Typeface.DEFAULT);
-        } else if ("primary".equals(role)) {
-            button.setTextColor(store.themeColor(android.R.attr.textColorPrimary, 0xFF000000));
-            button.setTypeface(Typeface.DEFAULT_BOLD);
-        } else {
-            button.setTextColor(store.themeColor(android.R.attr.textColorPrimary, 0xFF000000));
-            button.setTypeface(Typeface.DEFAULT);
-        }
         return button;
     }
 
@@ -311,6 +375,9 @@ final class ViewRenderer {
             TextView fallback = (TextView) store.get(id, "image:missing");
             if (fallback == null) {
                 fallback = new TextView(store.context);
+                int smallStyle = store.themeResId(R.attr.textAppearanceBodySmall);
+                if (smallStyle != 0) TextViewCompat.setTextAppearance(fallback, smallStyle);
+                fallback.setTextColor(store.themeColor(R.attr.colorOnSurfaceVariant, 0xFF40484B));
                 store.put(id, "image:missing", fallback);
             }
             fallback.setText("[Image: " + alt + "]");
@@ -335,17 +402,23 @@ final class ViewRenderer {
     }
 
     private View renderProgress(String id, JSONObject props) {
-        ProgressBar bar = (ProgressBar) store.get(id, "progress");
+        LinearProgressIndicator bar = (LinearProgressIndicator) store.get(id, "progress");
         if (bar == null) {
-            bar = new ProgressBar(store.context, null, android.R.attr.progressBarStyleHorizontal);
+            bar = new LinearProgressIndicator(store.context);
             bar.setMax(100);
             store.put(id, "progress", bar);
         }
         bar.setContentDescription(props.optString("label"));
         boolean indeterminate = props.optBoolean("indeterminate", false);
-        bar.setIndeterminate(indeterminate);
+        if (bar.isIndeterminate() != indeterminate) {
+            int previousVisibility = bar.getVisibility();
+            bar.setVisibility(View.INVISIBLE);
+            bar.setIndeterminate(indeterminate);
+            bar.setVisibility(previousVisibility);
+        }
         if (!indeterminate) {
-            bar.setProgress((int) Math.max(0, Math.min(100, props.optLong("value", 0))));
+            bar.setProgressCompat(
+                    (int) Math.max(0, Math.min(100, props.optLong("value", 0))), true);
         }
         return bar;
     }
@@ -367,23 +440,34 @@ final class ViewRenderer {
             throw new IllegalStateException(
                     "Missing custom view '" + name + "' for platform android");
         }
-        TextView status = (TextView) store.get(id, "custom:" + name);
-        if (status == null) {
-            status = new TextView(store.context);
-            status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            store.put(id, "custom:" + name, status);
+        Chip chip = (Chip) store.get(id, "custom:" + name);
+        if (chip == null) {
+            chip = new Chip(store.context);
+            chip.setCheckable(false);
+            chip.setClickable(false);
+            chip.setFocusable(true);
+            store.put(id, "custom:" + name, chip);
         }
         String label = props.optString("label", "Status");
         String state = props.optString("state", "ok");
         String detail = props.optString("detail", "");
         String text = detail.isEmpty() ? label + " (" + state + ")"
                 : label + " (" + state + "): " + detail;
-        status.setText(text);
-        status.setContentDescription(props.optString("accessibility_label", text));
-        int color = "error".equals(state)
-                ? store.themeColor(android.R.attr.colorError, 0xFFB3261E)
-                : store.themeColor(android.R.attr.textColorPrimary, 0xFF000000);
-        status.setTextColor(ColorStateList.valueOf(color));
-        return status;
+        chip.setText(text);
+        chip.setContentDescription(props.optString("accessibility_label", text));
+        if ("error".equals(state)) {
+            chip.setChipBackgroundColor(
+                    store.themeColorState(R.attr.colorErrorContainer, 0xFFFFDAD6));
+            chip.setTextColor(store.themeColor(R.attr.colorOnErrorContainer, 0xFF410002));
+        } else if ("ok".equals(state)) {
+            chip.setChipBackgroundColor(
+                    store.themeColorState(R.attr.colorPrimaryContainer, 0xFFBCEBF9));
+            chip.setTextColor(store.themeColor(R.attr.colorOnPrimaryContainer, 0xFF001F27));
+        } else {
+            chip.setChipBackgroundColor(
+                    store.themeColorState(R.attr.colorSecondaryContainer, 0xFFCFE6EE));
+            chip.setTextColor(store.themeColor(R.attr.colorOnSecondaryContainer, 0xFF071E24));
+        }
+        return chip;
     }
 }

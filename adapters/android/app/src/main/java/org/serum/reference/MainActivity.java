@@ -1,21 +1,19 @@
 package org.serum.reference;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
+
+import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.material.color.DynamicColors;
 
 import org.json.JSONObject;
 
@@ -26,7 +24,7 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends AppCompatActivity {
     private static final String TAG = "Serum";
     private static final long WATCHDOG_MS = 2_000L;
     private static final int MAX_RECOVERY_ATTEMPTS = 4;
@@ -38,11 +36,10 @@ public final class MainActivity extends Activity {
     });
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    private LinearLayout content;
+    private AppShell shell;
     private ViewRenderer renderer;
     private SharedPreferences appPrefs;
     private Effects effects;
-    private Object backCallback;
 
     private long session;
     private long appliedSequence;
@@ -52,17 +49,23 @@ public final class MainActivity extends Activity {
     private volatile boolean closing;
 
     @Override
-    public void onCreate(Bundle state) {
+    protected void onCreate(Bundle state) {
+        EdgeToEdge.enable(this);
         super.onCreate(state);
+        DynamicColors.applyToActivityIfAvailable(this);
+
         appPrefs = getSharedPreferences("serum", MODE_PRIVATE);
         SharedPreferences storagePrefs = getSharedPreferences("serum.storage", MODE_PRIVATE);
         SharedPreferences secretPrefs = getSharedPreferences("serum.secrets", MODE_PRIVATE);
 
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(content);
-        setContentView(scroll);
+        shell = new AppShell(this, this::handleBackNavigation, nodeId -> {
+            if (closing) return;
+            core.execute(() -> dispatchOnCore(nodeId,
+                    () -> NativeCore.dispatch(session, NativeCore.EVENT_PRESS,
+                            NativeCore.utf8(nodeId), null, 0, 0)));
+        });
+        setContentView(shell.root());
+        shell.attachInsets();
 
         renderer = new ViewRenderer(this, new ViewRenderer.EventSink() {
             @Override
@@ -80,6 +83,7 @@ public final class MainActivity extends Activity {
                         () -> NativeCore.dispatchToggle(session, NativeCore.utf8(node), checked)));
             }
         });
+        renderer.setChrome(shell::updateToolbar, shell.chromeSlots());
 
         effects = new Effects(storagePrefs, secretPrefs, new Effects.Result() {
             @Override
@@ -98,12 +102,19 @@ public final class MainActivity extends Activity {
                                 httpStatus, bytes)));
             }
         }, () -> main.post(() -> {
-            if (!closing && content != null) {
-                content.announceForAccessibility("Attention requested");
-            }
+            if (!closing && shell != null) shell.showNotice("Attention requested");
         }));
 
-        registerBackCallback();
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (!handleBackNavigation()) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                }
+            }
+        });
 
         byte[] saved = decodeSavedSnapshot(appPrefs.getString("snapshot", null));
         lastGoodSnapshot = saved;
@@ -124,10 +135,8 @@ public final class MainActivity extends Activity {
             long textScale = Math.max(50L, Math.min(300L, Math.round(config.fontScale * 100f)));
             boolean reduceMotion = Settings.Global.getFloat(
                     getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
-            String locale = currentLocaleTag();
-
             long created = NativeCore.create(
-                    saved, NativeCore.utf8(locale), dark, textScale, reduceMotion, false);
+                    saved, NativeCore.utf8(currentLocaleTag()), dark, textScale, reduceMotion, false);
             session = created;
             dispatchOnCore("app", () -> NativeCore.dispatchLifecycle(
                     session, NativeCore.utf8(lifecycleName), null, null));
@@ -150,9 +159,7 @@ public final class MainActivity extends Activity {
             }
             JSONObject frame = new JSONObject(new String(output, StandardCharsets.UTF_8));
             byte[] snapshot = NativeCore.snapshot(session);
-            if (snapshot != null && snapshot.length > 0) {
-                lastGoodSnapshot = snapshot;
-            }
+            if (snapshot != null && snapshot.length > 0) lastGoodSnapshot = snapshot;
             recoveryAttempts = 0;
             restoreAttempted = false;
             main.post(() -> apply(frame));
@@ -189,8 +196,10 @@ public final class MainActivity extends Activity {
             nextSnapshot = lastGoodSnapshot;
         }
         main.post(() -> {
+            if (closing || isFinishing() || isDestroyed()) return;
             appliedSequence = 0;
             renderer.clearState();
+            if (shell != null) shell.showNotice("Core trapped; attempting recovery");
         });
         startSession(nextSnapshot, "resume");
     }
@@ -211,7 +220,7 @@ public final class MainActivity extends Activity {
             long sequence = frame.getLong("sequence");
             if (sequence <= appliedSequence) return;
             JSONObject root = frame.getJSONObject("root");
-            renderer.renderRoot(content, root);
+            renderer.renderRoot(shell.content(), root);
             appliedSequence = sequence;
             effects.apply(root, frame.optJSONArray("effects"));
         } catch (Exception error) {
@@ -222,24 +231,17 @@ public final class MainActivity extends Activity {
     private void report(Exception error) {
         Log.e(TAG, "Host error: " + error.getMessage(), error);
         main.post(() -> {
-            if (closing || isFinishing() || isDestroyed()) return;
+            if (closing || isFinishing() || isDestroyed() || shell == null) return;
             String message = error.getMessage();
-            new AlertDialog.Builder(this)
-                    .setTitle("Serum error")
-                    .setMessage(message == null ? error.getClass().getSimpleName() : message)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
+            shell.showError(message == null ? error.getClass().getSimpleName() : message);
         });
     }
 
     private void showTerminalError(String message) {
         main.post(() -> {
-            if (closing || isFinishing() || isDestroyed()) return;
+            if (closing || isFinishing() || isDestroyed() || shell == null) return;
             renderer.clearState();
-            content.removeAllViews();
-            TextView label = new TextView(this);
-            label.setText(message);
-            content.addView(label);
+            shell.showTerminalError(message);
         });
     }
 
@@ -257,25 +259,6 @@ public final class MainActivity extends Activity {
             return true;
         }
         return false;
-    }
-
-    private void registerBackCallback() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            OnBackInvokedCallback callback = () -> {
-                if (!handleBackNavigation()) finish();
-            };
-            backCallback = callback;
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
-        }
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        if (!handleBackNavigation()) {
-            super.onBackPressed();
-        }
     }
 
     @Override
@@ -322,11 +305,6 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         closing = true;
-        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
-            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
-                    (OnBackInvokedCallback) backCallback);
-            backCallback = null;
-        }
         if (renderer != null) renderer.clearState();
         if (effects != null) effects.close();
         core.execute(() -> {
