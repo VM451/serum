@@ -1,0 +1,479 @@
+namespace serum.reference
+
+priv fn test_host() -> serum.core.HostInfo {
+    serum.core.HostInfo {
+        platform: "macos".clone()
+        locale: "en-US".clone()
+        appearance: "light".clone()
+        text_scale: 100
+        reduce_motion: false
+        high_contrast: false
+    }
+}
+
+priv fn no_effects() -> Vec<serum.core.Effect> {
+    []
+}
+
+priv fn fresh() -> State {
+    initial_state(test_host())
+}
+
+priv fn ev_press(node: str) -> serum.core.Event {
+    serum.core.Event { version: 1, node: node.clone(), kind: .Press, payload: serum.core.Props.new() }
+}
+
+priv fn ev_kind(node: str, kind: serum.core.EventKind, payload: serum.core.Props) -> serum.core.Event {
+    serum.core.Event { version: 1, node: node.clone(), kind, payload: payload.clone() }
+}
+
+priv fn ev_change_text(node: str, text: str, rev: u64) -> serum.core.Event {
+    let p = serum.core.Props.new()
+    p.add_u64("revision", rev)
+    p.add_str("text", text)
+    ev_kind(node, .Change, p)
+}
+
+priv fn ev_change_bool(node: str, checked: bool) -> serum.core.Event {
+    let p = serum.core.Props.new()
+    p.add_bool("checked", checked)
+    ev_kind(node, .Change, p)
+}
+
+priv fn ev_key(node: str, kind: serum.core.EventKind, key: str) -> serum.core.Event {
+    let p = serum.core.Props.new()
+    p.add_str("key", key)
+    ev_kind(node, kind, p)
+}
+
+priv fn ev_result(req: u64, status: serum.core.EffectStatus, result: serum.core.Props) -> serum.core.Event {
+    let payload = serum.core.effect_result_payload(req, status, result)
+    serum.core.Event { version: 1, node: "app".clone(), kind: .EffectResult, payload }
+}
+
+priv fn render_frame(s: State) -> serum.core.Frame fails { serum.core.Fault } {
+    let out: Vec<u8> = []
+    app_render(s, 1, no_effects(), mut out)
+    serum.core.decode_frame(out)?
+}
+
+priv fn find_node(n: serum.core.Node, id: str) -> Option<serum.core.Node> {
+    if n.id == id { return .Some(n.clone()) }
+    for i in 0..n.children.len() {
+        if find_node(n.children[i], id) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+priv fn count_nodes(n: serum.core.Node) -> u64 {
+    let total = 1u64
+    for i in 0..n.children.len() {
+        total += count_nodes(n.children[i])
+    }
+    total
+}
+
+priv fn drive(s: State, ev: serum.core.Event) -> (State, Vec<serum.core.Effect>) {
+    let next = s.clone()
+    let effects: Vec<serum.core.Effect> = []
+    update(mut next, ev, mut effects)
+    (next, effects)
+}
+
+test "fresh state renders a valid form with accessible labels" {
+    let s = fresh()
+    let f = render_frame(s)?
+    assert f.root.children.len() == 3
+    let nav = find_node(f.root, "nav") ?? { assert false; return }
+    assert nav.props.strs_value("path") == .Some(["form".clone()].to_vec())
+    let name = find_node(f.root, "f.name") ?? { assert false; return }
+    assert name.props.str_value("label") == .Some("Name".clone())
+    assert name.props.u64_value("revision") == .Some(0)
+    let token = find_node(f.root, "f.token") ?? { assert false; return }
+    assert !token.props.has("text")
+    let status = find_node(f.root, "form.status") ?? { assert false; return }
+    assert status.kind == .Custom
+    assert status.props.str_value("name") == .Some(CUSTOM_VIEW_STATUS.clone())
+    assert status.props.str_value("label") == .Some("Sync status".clone())
+    assert find_node(f.root, "form.message") is .Some(_)
+    assert find_node(f.root, "b.save") is .Some(_)
+    assert find_node(f.root, "b.delete") is .Some(_)
+    assert find_node(f.root, "dialog") is .None
+}
+
+test "text changes respect revisions and stale echoes are ignored" {
+    let s0 = fresh()
+    let (s1, fx1) = drive(s0, ev_change_text("f.name", "Ada", 1))
+    assert fx1.len() == 0
+    assert s1.name == "Ada"
+    assert s1.name_rev == 1
+    let (s2, _) = drive(s1, ev_change_text("f.name", "STALE", 1))
+    assert s2.name == "Ada"
+    let (s3, _) = drive(s2, ev_change_text("f.name", "Grace", 2))
+    assert s3.name == "Grace"
+    let f = render_frame(s3)?
+    let name = find_node(f.root, "f.name") ?? { assert false; return }
+    assert name.props.str_value("text") == .Some("Grace".clone())
+    assert name.props.u64_value("revision") == .Some(2)
+}
+
+test "clear overwrites text by raising the revision and ignores old echoes" {
+    let (s1, _) = drive(fresh(), ev_change_text("f.name", "Ada", 1))
+    let (s2, _) = drive(s1, ev_change_bool("f.notify", true))
+    let (s4, _) = drive(s2, ev_press("b.clear"))
+    assert s4.name == ""
+    assert s4.name_rev == 2
+    assert !s4.notify
+    let (s5, _) = drive(s4, ev_change_text("f.name", "OldEcho", 1))
+    assert s5.name == ""
+    assert s5.name_rev == 2
+    let f = render_frame(s5)?
+    let name = find_node(f.root, "f.name") ?? { assert false; return }
+    assert name.props.str_value("text") == .Some("".clone())
+    assert name.props.u64_value("revision") == .Some(2)
+}
+
+test "toggle picker focus and submit events update state" {
+    let (s1, _) = drive(fresh(), ev_change_bool("f.notify", true))
+    assert s1.notify
+    let (s2, _) = drive(s1, ev_key("f.theme", .Select, "dark"))
+    assert s2.theme == "dark"
+    let (s3, _) = drive(s2, ev_key("f.theme", .Select, "neon"))
+    assert s3.theme == "dark"
+    let (s4, _) = drive(s3, ev_kind("f.name", .Focus, serum.core.Props.new()))
+    assert s4.name == s3.name
+    let (s5, _) = drive(s4, ev_kind("f.name", .Submit, serum.core.Props.new()))
+    assert s5.form_message == "Name ready to save."
+    let f = render_frame(s5)?
+    let picker = find_node(f.root, "f.theme") ?? { assert false; return }
+    assert picker.props.str_value("selected") == .Some("dark".clone())
+}
+
+test "secret token never appears in frames or snapshots" {
+    let (s1, _) = drive(fresh(), ev_change_text("f.token", "tok-super-secret", 1))
+    assert s1.token_len == 16
+    let f = render_frame(s1)?
+    let json = std.text.from_utf8(serum.core.frame_json(f))?
+    assert !json.contains("tok-super-secret")
+    let token = find_node(f.root, "f.token") ?? { assert false; return }
+    assert !token.props.has("text")
+    let snap_bytes = snapshot_encode(s1)
+    let snap_json = std.text.from_utf8(snap_bytes)?
+    assert !snap_json.contains("tok-super-secret")
+    let (s2, effects) = drive(s1, ev_press("b.save"))
+    assert effects.len() == 2
+    assert effects[0].kind == serum.core.EFFECT_STORAGE_SET
+    assert effects[1].kind == serum.core.EFFECT_SECRET_SET
+    assert effects[1].payload.str_value("value") == .Some("tok-super-secret".clone())
+    assert s2.token == ""
+    assert s2.token_len == 0
+    assert s2.token_rev == 2
+    let snap2 = std.text.from_utf8(snapshot_encode(s2))?
+    assert !snap2.contains("tok-super-secret")
+    let f2 = render_frame(s2)?
+    let json2 = std.text.from_utf8(serum.core.frame_json(f2))?
+    assert !json2.contains("tok-super-secret")
+    let token2 = find_node(f2.root, "f.token") ?? { assert false; return }
+    assert token2.props.u64_value("revision") == .Some(2)
+}
+
+test "save emits storage.set and handles success and failure results" {
+    let (s1, _) = drive(fresh(), ev_change_text("f.name", "Ada", 1))
+    let (s2, effects) = drive(s1, ev_press("b.save"))
+    assert effects.len() == 1
+    let eff = effects[0]
+    assert eff.kind == serum.core.EFFECT_STORAGE_SET
+    assert eff.payload.str_value("key") == .Some(PROFILE_KEY.clone())
+    assert eff.payload.str_value("value") == .Some("name=Ada\nnotify=0\ntheme=system".clone())
+    assert eff.scope == "screen.form"
+    assert s2.sync_state == "busy"
+    validate_effect_frame_check(eff)?
+    let ok_props = serum.core.Props.new()
+    let (s3, _) = drive(s2, ev_result(eff.request_id, .Success, ok_props))
+    assert s3.sync_label == "Saved"
+    assert s3.form_message == "Profile saved."
+    let fail_props = serum.core.Props.new()
+    fail_props.add_str("message", "disk full")
+    let (s4, _) = drive(s2, ev_result(eff.request_id, .Failure, fail_props))
+    assert s4.sync_state == "error"
+    assert s4.form_message == "Could not save profile: disk full"
+    let (s5, _) = drive(s2, ev_result(9999, .Success, serum.core.Props.new()))
+    assert s5.sync_state == "busy"
+}
+
+priv fn validate_effect_frame_check(e: serum.core.Effect) -> () fails { serum.core.Fault } {
+    let effects: Vec<serum.core.Effect> = []
+    effects.push(e.clone())
+    let f = serum.core.Frame { version: 1, sequence: 1, root: view(fresh()), effects }
+    serum.core.validate_frame(f)?
+}
+
+test "load applies a saved profile and bumps the name revision" {
+    let (s1, _) = drive(fresh(), ev_change_text("f.name", "Ada", 1))
+    let (s2, effects) = drive(s1, ev_press("b.load"))
+    assert effects.len() == 1
+    let eff = effects[0]
+    assert eff.kind == serum.core.EFFECT_STORAGE_GET
+    let r = serum.core.Props.new()
+    r.add_str("value", "name=Grace\nnotify=1\ntheme=dark")
+    let (s3, _) = drive(s2, ev_result(eff.request_id, .Success, r))
+    assert s3.name == "Grace"
+    assert s3.notify
+    assert s3.theme == "dark"
+    assert s3.name_rev == 2
+    assert s3.form_message == "Saved profile loaded."
+    let nf = serum.core.Props.new()
+    nf.add_str("message", "not found")
+    let (s4, _) = drive(s2, ev_result(eff.request_id, .Failure, nf))
+    assert s4.form_message == "No saved profile found: not found"
+    let junk = serum.core.Props.new()
+    junk.add_str("value", "garbage")
+    let (s5, eff5) = drive(s2, ev_press("b.load"))
+    let _ = eff5
+    let (s6, _) = drive(s5, ev_result(eff5[0].request_id, .Success, junk))
+    assert s6.form_message == "Saved profile was not readable."
+}
+
+test "dialog flow: open, delete clears draft, dismiss closes" {
+    let (s1, _) = drive(fresh(), ev_change_text("f.name", "Ada", 1))
+    let (s2, _) = drive(s1, ev_change_bool("f.notify", true))
+    let (s3, _) = drive(s2, ev_press("b.delete"))
+    assert s3.dialog == DIALOG_DELETE
+    let f = render_frame(s3)?
+    let dlg = find_node(f.root, "dialog") ?? { assert false; return }
+    assert dlg.kind == .Dialog
+    assert dlg.props.str_value("title") == .Some("Delete draft?".clone())
+    let actions = dlg.props.table_value("actions") ?? []
+    assert actions.len() == 2
+    let (s4, _) = drive(s3, ev_key("dialog", .Action, "delete"))
+    assert s4.dialog == DIALOG_NONE
+    assert s4.name == ""
+    assert !s4.notify
+    assert s4.name_rev == 2
+    let (s5, _) = drive(s3, ev_kind("dialog", .Dismiss, serum.core.Props.new()))
+    assert s5.dialog == DIALOG_NONE
+    assert s5.name == "Ada"
+    let f2 = render_frame(s5)?
+    assert find_node(f2.root, "dialog") is .None
+    let (s6, _) = drive(s5, ev_press("menu.about"))
+    assert s6.dialog == DIALOG_ABOUT
+    let f3 = render_frame(s6)?
+    let about = find_node(f3.root, "dialog") ?? { assert false; return }
+    assert about.props.str_value("title") == .Some("About Serum".clone())
+    let (s7, _) = drive(s6, ev_key("dialog", .Action, "ok"))
+    assert s7.dialog == DIALOG_NONE
+}
+
+test "http effect lifecycle: success, failure, timeout, cancelled, stale ignored" {
+    let (s1, effects) = drive(fresh(), ev_key("nav", .Select, SCREEN_NETWORK))
+    assert screen_of(s1.path) == "network"
+    let (s2, eff2) = drive(s1, ev_press("net.fetch"))
+    assert eff2.len() == 1
+    let eff = eff2[0]
+    assert eff.kind == serum.core.EFFECT_HTTP_REQUEST
+    assert eff.payload.str_value("method") == .Some("GET".clone())
+    assert eff.payload.str_value("url") == .Some(EXAMPLE_URL.clone())
+    assert eff.scope == "screen.network"
+    assert s2.http_phase == HTTP_LOADING
+    let f = render_frame(s2)?
+    let prog = find_node(f.root, "net.progress") ?? { assert false; return }
+    assert prog.props.bool_value("indeterminate") == .Some(true)
+
+    let r = serum.core.Props.new()
+    r.add_u64("status", 200)
+    r.add_u64("bytes", 1256)
+    let (s3, _) = drive(s2, ev_result(eff.request_id, .Success, r))
+    assert s3.http_phase == HTTP_SUCCESS
+    assert s3.http_status == 200
+    assert s3.http_bytes == 1256
+    assert s3.http_message == "HTTP 200 - 1256 bytes received."
+    let f3 = render_frame(s3)?
+    let done = find_node(f3.root, "net.progress") ?? { assert false; return }
+    assert done.props.u64_value("value") == .Some(100)
+
+    let fr = serum.core.Props.new()
+    fr.add_str("message", "offline")
+    let (s4, _) = drive(s2, ev_result(eff.request_id, .Failure, fr))
+    assert s4.http_phase == HTTP_FAILURE
+    assert s4.http_message == "Request failed: offline"
+    let (s5, _) = drive(s2, ev_result(eff.request_id, .Timeout, serum.core.Props.new()))
+    assert s5.http_phase == HTTP_TIMEOUT
+    let (s6, _) = drive(s2, ev_result(eff.request_id, .Cancelled, serum.core.Props.new()))
+    assert s6.http_phase == HTTP_CANCELLED
+    // A second result for the same request is stale and ignored.
+    let (s7, _) = drive(s3, ev_result(eff.request_id, .Failure, fr))
+    assert s7.http_phase == HTTP_SUCCESS
+
+    // Retry allocates a new request id.
+    let (s8, retry) = drive(s5, ev_press("net.fetch"))
+    assert retry[0].request_id > eff.request_id
+    assert s8.http_phase == HTTP_LOADING
+    let f5 = render_frame(s5)?
+    let btn = find_node(f5.root, "net.fetch") ?? { assert false; return }
+    assert btn.props.str_value("label") == .Some("Retry fetch".clone())
+
+    // Leaving the screen while loading cancels locally; the late result is ignored.
+    let (s9, _) = drive(s2, ev_key("nav", .Select, SCREEN_FORM))
+    assert s9.http_phase == HTTP_IDLE
+    let (s10, _) = drive(s9, ev_result(eff.request_id, .Cancelled, serum.core.Props.new()))
+    assert s10.http_phase == HTTP_IDLE
+}
+
+test "rows screen sends a window, selection is by key, back navigates" {
+    let (s1, _) = drive(fresh(), ev_key("nav", .Select, SCREEN_ROWS))
+    let f1 = render_frame(s1)?
+    let list1 = find_node(f1.root, "rows.list") ?? { assert false; return }
+    assert list1.props.u64_value("count") == .Some(ROW_COUNT)
+    assert list1.props.u64_value("first") == .Some(0)
+    let rows1 = list1.props.table_value("rows") ?? []
+    assert rows1.len() == 30
+    assert rows1[0].str_value("key") == .Some("row-00000".clone())
+    assert rows1[29].str_value("key") == .Some("row-00029".clone())
+
+    let rp = serum.core.Props.new()
+    rp.add_u64("first", 5000)
+    rp.add_u64("visible", 20)
+    let (s2, _) = drive(s1, ev_kind("rows.list", .Range, rp))
+    assert s2.rows_first == 5000
+    let f2 = render_frame(s2)?
+    let list2 = find_node(f2.root, "rows.list") ?? { assert false; return }
+    assert list2.props.u64_value("first") == .Some(4990)
+    let rows2 = list2.props.table_value("rows") ?? []
+    assert rows2.len() == 40
+    assert rows2[0].str_value("key") == .Some("row-04990".clone())
+    assert rows2[39].str_value("key") == .Some("row-05029".clone())
+
+    let (s3, _) = drive(s2, ev_key("rows.list", .Select, "row-05000"))
+    assert s3.selected_key == "row-05000"
+    assert s3.path.len() == 2
+    assert s3.path[1] == "row-05000"
+    let f3 = render_frame(s3)?
+    assert find_node(f3.root, "screen.row_detail") is .Some(_)
+    let label = find_node(f3.root, "row.detail.label") ?? { assert false; return }
+    assert label.props.str_value("text") == .Some("Row 05000 - Inbox".clone())
+
+    let (s4, _) = drive(s3, ev_kind("nav", .Back, serum.core.Props.new()))
+    assert s4.path.len() == 1
+    assert s4.path[0] == "rows"
+    let (s5, _) = drive(s4, ev_press("rows.back"))
+    assert s5.path.len() == 1
+
+    let (s6, _) = drive(s3, ev_press("rows.back"))
+    assert s6.path.len() == 1
+    assert s6.path[0] == "rows"
+    // Selecting the same row again from the list still works; invalid nav keys are ignored.
+    let (s7, _) = drive(s1, ev_key("nav", .Select, "nope"))
+    assert s7.path[0] == "rows"
+}
+
+test "toolbar menu and custom effect presses work" {
+    let (s1, fx1) = drive(fresh(), ev_press("toolbar.nudge"))
+    assert fx1.len() == 1
+    assert fx1[0].kind == CUSTOM_EFFECT_ATTENTION
+    assert fx1[0].scope == "app"
+    let (s2, fx2) = drive(s1, ev_press("b.nudge"))
+    assert fx2.len() == 1
+    assert fx2[0].request_id != fx1[0].request_id
+    let (s3, _) = drive(s2, ev_press("toolbar.rows"))
+    assert s3.path[0] == "rows"
+    let (s4, _) = drive(s3, ev_press("toolbar.form"))
+    assert s4.path[0] == "form"
+    let (s5, _) = drive(s4, ev_press("menu.delete_draft"))
+    assert s5.dialog == DIALOG_DELETE
+}
+
+test "appearance and locale lifecycle events rebuild the view" {
+    let p = serum.core.Props.new()
+    p.add_str("name", "appearance")
+    p.add_str("appearance", "dark")
+    let (s1, _) = drive(fresh(), ev_kind("app", .Lifecycle, p))
+    assert s1.appearance == "dark"
+    let f = render_frame(s1)?
+    assert f.root.props.str_value("appearance") == .Some("dark".clone())
+    let p2 = serum.core.Props.new()
+    p2.add_str("name", "locale")
+    p2.add_str("locale", "th-TH")
+    let (s2, _) = drive(s1, ev_kind("app", .Lifecycle, p2))
+    assert s2.locale == "th-TH"
+    let f2 = render_frame(s2)?
+    assert f2.root.props.str_value("locale") == .Some("th-TH".clone())
+}
+
+test "snapshot round-trips, migrates v1, rejects invalid and future schemas" {
+    let (s1, _) = drive(fresh(), ev_change_text("f.name", "Ada", 3))
+    let (s2, _) = drive(s1, ev_change_bool("f.notify", true))
+    let (s3, _) = drive(s2, ev_key("f.theme", .Select, "dark"))
+    let (s4, _) = drive(s3, ev_kind("rows.list", .Range, { let p = serum.core.Props.new(); p.add_u64("first", 200); p.add_u64("visible", 15); p }))
+    let bytes = snapshot_encode(s4)
+    let restored = initial(test_host(), bytes.clone())
+    assert restored.name == "Ada"
+    assert restored.name_rev == 3
+    assert restored.notify
+    assert restored.theme == "dark"
+    assert restored.rows_first == 200
+    assert restored.rows_visible == 15
+    assert restored.token == ""
+
+    // Schema v1 migration: only name and notify existed.
+    let v1_props = serum.core.Props.new()
+    v1_props.add_str("name", "Legacy")
+    v1_props.add_bool("notify", true)
+    let v1: Vec<u8> = []
+    v1.push_bytes(b"SRSNAP")
+    v1.push_u16_le(1)
+    serum.core.put_props(mut v1, v1_props)
+    let migrated = initial(test_host(), v1)
+    assert migrated.name == "Legacy"
+    assert migrated.notify
+    assert migrated.name_rev == 0
+    assert migrated.theme == "system"
+    assert migrated.path[0] == "form"
+
+    // Invalid snapshot starts clean.
+    let junk: Vec<u8> = b"not-a-snapshot"
+    let clean = initial(test_host(), junk)
+    assert clean.name == ""
+    assert !clean.notify
+    // Future schema version starts clean.
+    let future: Vec<u8> = []
+    future.push_bytes(b"SRSNAP")
+    future.push_u16_le(99)
+    let clean2 = initial(test_host(), future)
+    assert clean2.name == ""
+    // Wrong path in a v2 snapshot starts clean.
+    let bad_props = serum.core.Props.new()
+    bad_props.add_str("name", "X")
+    bad_props.add_u64("name_rev", 0)
+    bad_props.add_bool("notify", false)
+    bad_props.add_str("theme", "system")
+    bad_props.add_strs("path", ["bogus".clone()].to_vec())
+    bad_props.add_u64("rows_first", 0)
+    bad_props.add_u64("rows_visible", 20)
+    bad_props.add_str("selected_key", "")
+    bad_props.add_str("sync_state", "ok")
+    bad_props.add_str("sync_label", "Ready")
+    let bad: Vec<u8> = []
+    bad.push_bytes(b"SRSNAP")
+    bad.push_u16_le(2)
+    serum.core.put_props(mut bad, bad_props)
+    let clean3 = initial(test_host(), bad)
+    assert clean3.name == ""
+}
+
+test "lab screen is over 200 nodes and valid" {
+    let (s1, _) = drive(fresh(), ev_key("nav", .Select, SCREEN_LAB))
+    let f = render_frame(s1)?
+    let count = count_nodes(f.root)
+    assert count >= 220
+    let lab = find_node(f.root, "screen.lab") ?? { assert false; return }
+    assert lab.children.len() == 21
+}
+
+test "all screens render valid frames" {
+    for key in ["form".clone(), "rows".clone(), "network".clone(), "lab".clone()].to_vec() {
+        let (s1, _) = drive(fresh(), ev_key("nav", .Select, key))
+        let _ = render_frame(s1)?
+        let (s2, _) = drive(s1, ev_press("b.delete"))
+        let _ = render_frame(s2)?
+    }
+}
