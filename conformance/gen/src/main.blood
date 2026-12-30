@@ -1,0 +1,301 @@
+/// Conformance scenario runner: replays JSON scenarios against the reference
+/// app in Blood, checks expectations, and writes golden frames.
+/// Usage: conformance-gen <scenarios-dir> <golden-dir>
+namespace serum.conformance.gen
+
+pub struct ScenarioResult {
+    pub index_lines: Vec<str>
+    pub failures: Vec<str>
+    pub checks: u64
+    pub scenarios: u64
+    pub steps: u64
+}
+
+fn get_str(o: JVal, key: str, fallback: str) -> str {
+    let .Some(v) = jfield(o, key) else { return fallback.clone() }
+    let .Some(s) = jstr(v) else { return fallback.clone() }
+    s
+}
+
+fn kind_of(name: str) -> Option<serum.core.EventKind> {
+    if name == "press" { .Some(.Press) }
+    else if name == "change" { .Some(.Change) }
+    else if name == "submit" { .Some(.Submit) }
+    else if name == "focus" { .Some(.Focus) }
+    else if name == "select" { .Some(.Select) }
+    else if name == "range" { .Some(.Range) }
+    else if name == "dismiss" { .Some(.Dismiss) }
+    else if name == "action" { .Some(.Action) }
+    else if name == "back" { .Some(.Back) }
+    else if name == "lifecycle" { .Some(.Lifecycle) }
+    else if name == "effect_result" { .Some(.EffectResult) }
+    else { .None }
+}
+
+fn find_node(n: serum.core.Node, id: str) -> Option<serum.core.Node> {
+    if n.id == id { return .Some(n.clone()) }
+    for i in 0..n.children.len() {
+        if find_node(n.children[i], id) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+fn prop_matches(actual: serum.core.PropValue, expected: JVal) -> bool {
+    match expected.clone() {
+        .Str(s) => {
+            if actual is .Str(a) { a == s } else { false }
+        }
+        .Num(n) => {
+            if actual is .U64(a) { a == n } else { false }
+        }
+        .Bool(b) => {
+            if actual is .Bool(a) { a == b } else { false }
+        }
+        _ => false,
+    }
+}
+
+fn check_props(props: serum.core.Props, expected: JVal, what: str, mut res: ScenarioResult) {
+    let .Some(fields) = jobj(expected) else {
+        res.failures.push("${what}: expected props must be an object")
+        return
+    }
+    for i in 0..fields.len() {
+        let key = fields[i].key.clone()
+        let want = fields[i].value.clone()
+        res.checks += 1
+        let found = find_prop(props, key.clone())
+        if found is .None {
+            res.failures.push("${what}: missing prop ${key}")
+        } else if found is .Some(actual) {
+            if !prop_matches(actual, want) {
+                res.failures.push("${what}: prop ${key} has an unexpected value")
+            }
+        }
+    }
+}
+
+fn find_prop(props: serum.core.Props, key: str) -> Option<serum.core.PropValue> {
+    for i in 0..props.entries.len() {
+        if props.entries[i].key == key { return .Some(props.entries[i].value.clone()) }
+    }
+    .None
+}
+
+fn check_node(frame: serum.core.Frame, exp: JVal, step_name: str, mut res: ScenarioResult) {
+    let id = get_str(exp.clone(), "id", "")
+    res.checks += 1
+    let node = find_node(frame.root.clone(), id.clone())
+    if node is .None {
+        res.failures.push("${step_name}: node ${id} is missing")
+        return
+    }
+    let .Some(n) = node else { return }
+    if jfield(exp.clone(), "props") is .Some(p) {
+        check_props(n.props.clone(), p, "${step_name} node ${id}", mut res)
+    }
+    if jfield(exp.clone(), "rows_len") is .Some(rv) {
+        if jnum(rv) is .Some(want_len) {
+            res.checks += 1
+            let got = if n.props.table_value("rows") is .Some(rows) { rows.len() } else { 0 }
+            if got != want_len {
+                res.failures.push("${step_name}: node ${id} rows length ${got}, expected ${want_len}")
+            }
+        }
+    }
+}
+
+fn check_expect(frame: serum.core.Frame, exp: JVal, step_name: str, mut res: ScenarioResult) {
+    if jfield(exp.clone(), "node") is .Some(node_exp) {
+        check_node(frame.clone(), node_exp, step_name.clone(), mut res)
+    }
+    if jfield(exp.clone(), "node2") is .Some(node2_exp) {
+        check_node(frame.clone(), node2_exp, step_name.clone(), mut res)
+    }
+    if jfield(exp.clone(), "exists") is .Some(xs_v) {
+        if jarr(xs_v) is .Some(ids) {
+            for i in 0..ids.len() {
+                if jstr(ids[i].clone()) is .Some(id) {
+                    res.checks += 1
+                    if find_node(frame.root.clone(), id.clone()) is .None {
+                        res.failures.push("${step_name}: node ${id} is missing")
+                    }
+                }
+            }
+        }
+    }
+    if jfield(exp.clone(), "absent") is .Some(xs_v) {
+        if jarr(xs_v) is .Some(ids) {
+            for i in 0..ids.len() {
+                if jstr(ids[i].clone()) is .Some(id) {
+                    res.checks += 1
+                    if find_node(frame.root.clone(), id.clone()) is .Some(_) {
+                        res.failures.push("${step_name}: node ${id} must be absent")
+                    }
+                }
+            }
+        }
+    }
+    if jfield(exp.clone(), "effects") is .Some(xs_v) {
+        if jarr(xs_v) is .Some(expected) {
+            res.checks += 1
+            if expected.len() != frame.effects.len() {
+                res.failures.push("${step_name}: ${frame.effects.len()} effects, expected ${expected.len()}")
+            } else {
+                for i in 0..expected.len() {
+                    let e = expected[i].clone()
+                    let kind = get_str(e.clone(), "type", "")
+                    if frame.effects[i].kind != kind {
+                        res.failures.push("${step_name}: effect ${i} is ${frame.effects[i].kind}, expected ${kind}")
+                    }
+                    if jfield(e.clone(), "props") is .Some(p) {
+                        check_props(frame.effects[i].payload.clone(), p, "${step_name} effect ${i}", mut res)
+                    }
+                }
+            }
+        }
+    }
+    let json: Option<str> = if jfield(exp.clone(), "json_contains") is .Some(_) || jfield(exp.clone(), "json_not_contains") is .Some(_) {
+        let bytes = serum.core.frame_json(frame.clone())
+        let text = std.text.from_utf8(bytes) catch { _ => "" }
+        .Some(text)
+    } else {
+        .None
+    }
+    if json is .Some(dump) {
+        if jfield(exp.clone(), "json_contains") is .Some(xs_v) {
+            if jarr(xs_v) is .Some(items) {
+                for i in 0..items.len() {
+                    if jstr(items[i].clone()) is .Some(needle) {
+                        res.checks += 1
+                        if !dump.contains(needle.clone()) {
+                            res.failures.push("${step_name}: JSON dump does not contain ${needle}")
+                        }
+                    }
+                }
+            }
+        }
+        if jfield(exp.clone(), "json_not_contains") is .Some(xs_v) {
+            if jarr(xs_v) is .Some(items) {
+                for i in 0..items.len() {
+                    if jstr(items[i].clone()) is .Some(needle) {
+                        res.checks += 1
+                        if dump.contains(needle.clone()) {
+                            res.failures.push("${step_name}: JSON dump must not contain ${needle}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn saved_from_doc(doc: JVal) -> Vec<u8> {
+    let .Some(v) = jfield(doc, "snapshot_hex") else { return [] }
+    let .Some(hex) = jstr(v) else { return [] }
+    let .Some(bytes) = hex_decode(hex) else { return [] }
+    bytes
+}
+
+fn run_scenario(doc: JVal, golden_dir: str) -> ScenarioResult needs { std.sys.Fs } fails { std.sys.IoError, ParseErr } {
+    let res = ScenarioResult { index_lines: [], failures: [], checks: 0, scenarios: 0, steps: 0 }
+    let .Some(name_v) = jfield(doc.clone(), "name") else { fail ParseErr { at: 0 } }
+    let .Some(name) = jstr(name_v) else { fail ParseErr { at: 0 } }
+    let .Some(host_v) = jfield(doc.clone(), "host") else { fail ParseErr { at: 0 } }
+    let .Some(steps_v) = jfield(doc.clone(), "steps") else { fail ParseErr { at: 0 } }
+    let .Some(steps) = jarr(steps_v) else { fail ParseErr { at: 0 } }
+    let host = serum.core.HostInfo {
+        platform: get_str(host_v.clone(), "platform", "macos")
+        locale: get_str(host_v.clone(), "locale", "en-US")
+        appearance: get_str(host_v.clone(), "appearance", "light")
+        text_scale: 100
+        reduce_motion: false
+        high_contrast: false
+    }
+    let saved = saved_from_doc(doc.clone())
+    let state = serum.reference.initial(host.clone(), saved)
+    res.scenarios += 1
+    let seq = 0u64
+    for idx in 0..steps.len() {
+        let step = steps[idx].clone()
+        let label = get_str(step.clone(), "name", "")
+        let step_name = "${name}.${idx} ${label}"
+        let relaunch = if jfield(step.clone(), "relaunch") is .Some(rv) { jbool(rv) ?? false } else { false }
+        if relaunch {
+            let snap = serum.reference.snapshot_encode(state.clone())
+            state = serum.reference.initial(host.clone(), snap)
+            seq = 0
+        }
+        if jfield(step.clone(), "event") is .Some(ev_v) {
+            let node = get_str(ev_v.clone(), "node", "")
+            let kind_s = get_str(ev_v.clone(), "kind", "")
+            let .Some(kind) = kind_of(kind_s) else {
+                res.failures.push("${step_name}: unknown event kind")
+                continue
+            }
+            let payload = if jfield(ev_v.clone(), "props") is .Some(pv) {
+                let entries = props_from_json(pv)?
+                serum.core.Props { entries }
+            } else {
+                serum.core.Props.new()
+            }
+            let ev = serum.core.Event { version: 1, node, kind, payload }
+            let effects: Vec<serum.core.Effect> = []
+            serum.reference.update(mut state, ev, mut effects)
+            seq += 1
+            let out: Vec<u8> = []
+            serum.reference.app_render(state, seq, effects, mut out)
+            res.steps += 1
+            if out.len() == 0 {
+                res.failures.push("${step_name}: app_render produced no frame")
+                continue
+            }
+            let file = "${name}.${idx}.bin"
+            std.sys.Fs.write(std.path.join(golden_dir, file.clone()), out.clone())?
+            res.index_lines.push("${name}|${idx}|${file}")
+            let decoded = serum.core.decode_frame(out.clone()) catch { _ => return res }
+            if jfield(step.clone(), "expect") is .Some(exp) {
+                check_expect(decoded, exp, step_name.clone(), mut res)
+            }
+        } else {
+            res.failures.push("${step_name}: missing event")
+        }
+    }
+    res
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, ParseErr } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("usage: conformance-gen <scenarios-dir> <golden-dir>")
+            return 2
+        }
+        let scen_dir = args[0].clone()
+        let golden_dir = args[1].clone()
+        std.sys.Fs.make_dir_all(golden_dir.clone())?
+        let entries = std.sys.Fs.list(scen_dir.clone())?
+        let total = ScenarioResult { index_lines: [], failures: [], checks: 0, scenarios: 0, steps: 0 }
+        let index = "scenario|step|file\n"
+        for i in 0..entries.len() {
+            let fname = entries[i].name.clone()
+            if fname.ends_with(".json") {
+                let text = std.sys.Fs.read_text(std.path.join(scen_dir.clone(), fname.clone()))?
+                let doc = parse_doc(text)?
+                let r = run_scenario(doc, golden_dir.clone())?
+                total.checks += r.checks
+                total.scenarios += r.scenarios
+                total.steps += r.steps
+                for j in 0..r.index_lines.len() { index.push("${r.index_lines[j]}\n") }
+                for j in 0..r.failures.len() {
+                    std.sys.Stdio.eprintln("FAIL ${r.failures[j]}")
+                    total.failures.push(r.failures[j].clone())
+                }
+            }
+        }
+        std.sys.write_text(std.path.join(golden_dir, "index.txt".clone()), index)?
+        std.sys.Stdio.eprintln("scenarios=${total.scenarios} steps=${total.steps} checks=${total.checks} failures=${total.failures.len()}")
+        if total.failures.len() > 0 { return 1 }
+        0
+    }
+}

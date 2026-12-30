@@ -1,0 +1,10 @@
+Package {
+    name: "serum.conformance.gen"
+    version: "0.1.0"
+    entry: "serum.conformance.gen.main"
+    src: "src"
+    deps: [
+        Dep { name: "serum.core" },
+        Dep { name: "serum.reference" },
+    ]
+}
