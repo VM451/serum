@@ -1,11 +1,15 @@
 <p align="center">
-  <img src="assets/readme/hero.svg" width="100%" alt="Serum: native UI framework for Blood. Write app state and UI once in Blood, then render through a small C ABI with native OS controls.">
+  <img src="assets/readme/hero.svg" width="100%" alt="Serum: cross-platform native UI framework for Blood targeting macOS, Windows, iOS, iPadOS, Linux, Android, and WebAssembly through a small C ABI and real native controls.">
 </p>
 
-**Serum** is a native UI framework for Blood. Write state, validation, effects,
-and UI once in Blood. Serum emits an immutable, versioned UI tree over a small
-C ABI, and thin hosts render it with real platform controls. No webview, no JS
-runtime, no custom UI renderer.
+# Serum: Native UI Framework for Blood
+
+**Serum** is an open-source, cross-platform native UI framework for the Blood
+programming language. You write application state, validation, side-effect
+requests, and UI structure once in Blood, emit an immutable versioned UI tree
+over a small C ABI, and render it with real platform controls on macOS,
+Windows, iOS, iPadOS, Linux, Android, and WebAssembly, with no webview, no
+JavaScript runtime, and no custom GPU renderer.
 
 > **v0 status:** macOS builds and passes automated tests (61 Swift tests, 998
 > portable C++ checks). `SerumReferenceIOS` cross-builds for `arm64`. Web builds
@@ -33,9 +37,9 @@ egui). † macOS tested; iOS/iPadOS arm64 builds unsigned; Web WASM + Node tests
 pass (browser QA open); Windows, Linux, and Android await target toolchains.
 See [Logo sources](assets/logos/README.md).
 
-## Platforms
+## Supported platforms
 
-| Platform | Adapter | Status |
+| Platform | Native adapter | Status |
 |---|---|---|
 | <img src="assets/logos/macos.svg" width="20" height="20" alt="macOS logo" align="absmiddle"> **macOS** (Apple Silicon) | SwiftUI + AppKit | Builds & 61 Swift tests pass; live UI/IME open |
 | <img src="assets/logos/windows.svg" width="20" height="20" alt="Windows logo" align="absmiddle"> **Windows** (x64) | WinUI 3 + C++17 | Portable tests pass on macOS; MSVC/WinUI build open |
@@ -71,7 +75,7 @@ Platform guides: [iOS/iPadOS](adapters/ios/README.md) ·
 [Android](adapters/android/README.md) · [Web](adapters/web/README.md) ·
 [All commands](docs/getting-started.md)
 
-## Highlights
+## Architecture and key features
 
 - **21 native node kinds** across 8 families with semantic-only tokens and
   required accessible names.
@@ -82,6 +86,31 @@ Platform guides: [iOS/iPadOS](adapters/ios/README.md) ·
 - **Versioned snapshots** (v1 to v2 migration) and trap recovery with a 2 s
   non-killing watchdog; secrets never enter frames, snapshots, or JSON dumps.
 - **Conformance:** 8 scenarios, 58 steps, and 173 checks against golden frames.
+
+## FAQ
+
+**What is Serum?**
+Serum is an MIT-licensed cross-platform UI framework for Blood that keeps app
+logic and UI structure in Blood while rendering native OS controls through a
+versioned C ABI (SwiftUI/AppKit, UIKit, WinUI 3, GTK 4, Material 3, and HTML5).
+
+**How is Serum different from Flutter, React Native, or Tauri?**
+Flutter draws its own controls on a GPU canvas, React Native embeds a JS
+runtime, and Tauri renders inside a system webview. Serum ships no webview, JS
+engine, or custom renderer, and adds protocol-level list windowing, trap
+recovery, and secret-redacted snapshots.
+
+**Which platforms work today?**
+macOS builds and passes 61 Swift tests and 998 portable C++ checks.
+`SerumReferenceIOS` cross-builds unsigned for `arm64`, and the Web adapter
+builds a 185 KB zero-import `serum.wasm` passing 10/10 Node/golden tests.
+Windows, Linux, and Android Material 3 are source-only pending native toolchains
+and device QA.
+
+**Can Serum compile to WebAssembly for the browser?**
+Yes. Blood 0.0.28 compiles `serum.reference.abi` to a standalone 185 KB
+zero-import `serum.wasm`, paired with the zero-dependency HTML5 host under
+`adapters/web/`.
 
 ## Docs
 
@@ -97,6 +126,9 @@ Platform guides: [iOS/iPadOS](adapters/ios/README.md) ·
 [Accessibility & IME](docs/accessibility-ime.md) ·
 [Security](docs/security.md) ·
 [Decisions](docs/decisions.md) ·
+[llms.txt](llms.txt) ·
+[llms-full.txt](llms-full.txt) ·
+[AGENTS.md](AGENTS.md) ·
 [Contributing](CONTRIBUTING.md)
 
 ## License
