@@ -1,0 +1,332 @@
+namespace serum.core
+
+priv fn fault_of(f: Frame) -> Option<FaultKind> {
+    try {
+        validate_frame(f)?
+        .None
+    } catch {
+        Fault { kind, .. } => .Some(kind)
+    }
+}
+
+priv fn decode_fault(bytes: [u8]) -> Option<FaultKind> {
+    try {
+        let _ = decode_frame(bytes)?
+        .None
+    } catch {
+        Fault { kind, .. } => .Some(kind)
+    }
+}
+
+priv fn sample_frame() -> Frame {
+    let kids: Vec<Node> = []
+    kids.push(text("t.heading", "Hello, Serum", .Title))
+    let form: Vec<Node> = []
+    form.push(text_field(on_text_field("f.name"), "Name", "Ada", 2, "Your name"))
+    form.push(secure_field(on_secure_field("f.token"), "API token", 0))
+    form.push(toggle(on_toggle("f.notify"), "Notify me", true))
+    let opts: Vec<Choice> = []
+    opts.push(Choice { key: "system".clone(), label: "System".clone() })
+    opts.push(Choice { key: "dark".clone(), label: "Dark".clone() })
+    form.push(picker(on_picker("f.theme"), "Theme", opts, "system"))
+    kids.push(stack("s.form", .Vertical, 2, move form))
+    let actions: Vec<DialogAction> = []
+    actions.push(DialogAction { key: "cancel".clone(), label: "Cancel".clone(), role: .Normal })
+    actions.push(DialogAction { key: "delete".clone(), label: "Delete".clone(), role: .Destructive })
+    kids.push(dialog(on_dialog("d.confirm"), "Delete draft?", "This cannot be undone.", actions))
+    let rows: Vec<ListRow> = []
+    rows.push(ListRow { key: "row-0001".clone(), label: "Row 1".clone() })
+    rows.push(ListRow { key: "row-0002".clone(), label: "Row 2".clone() })
+    kids.push(list(on_list("l.rows"), "Rows", 2, 0, rows, "row-0001"))
+    let r = root("Serum Demo", "light", "en-US", move kids)
+    Frame { version: PROTOCOL_VERSION, sequence: 7, root: r, effects: [] }
+}
+
+test "frame with many components round-trips through the binary codec" {
+    let f = sample_frame()
+    validate_frame(f)?
+    let bytes = encode_frame(f)
+    let back = decode_frame(bytes)?
+    assert back.version == 1
+    assert back.sequence == 7
+    assert back.root.children.len() == 4
+    assert back.root.children[0].id == "t.heading"
+    assert back.root.children[1].children.len() == 4
+    assert back.root.children[2].kind == .Dialog
+    assert back.root.children[3].props.u64_value("count") == .Some(2)
+    assert encode_frame(back) == bytes
+}
+
+test "frame binary layout is stable" {
+    let f = Frame {
+        version: PROTOCOL_VERSION
+        sequence: 1
+        root: root("T", "light", "en-US", { let k: Vec<Node> = []; k.push(text("zzz", "hi", .Body)); move k })
+        effects: []
+    }
+    let bytes = encode_frame(f)
+    // version, sequence LE, id "root", kind tag 1, title prop...
+    assert bytes[0] == 1
+    assert bytes[1] == 1
+    assert bytes[2] == 0
+    assert bytes[9] == 4
+    assert bytes[10] == 0
+    assert bytes[13] == 'r'
+    assert bytes[14] == 'o'
+    assert bytes[15] == 'o'
+    assert bytes[16] == 't'
+    assert bytes[17] == 1
+    let back = decode_frame(bytes)?
+    assert back.root.children.len() == 1
+    assert back.root.children[0].props.str_value("text") == .Some("hi".clone())
+}
+
+test "props round-trip for every value type" {
+    let p = Props.new()
+    p.add_bool("b", true)
+    p.add_u64("u", 42)
+    p.add_i64("i", -7)
+    p.add_str("s", "Привет")
+    p.add_strs("sl", ["x".clone(), "y".clone()].to_vec())
+    p.add_u64s("ul", [1u64, 2, 3].to_vec())
+    let row = Props.new()
+    row.add_str("key", "k")
+    row.add_u64("n", 5)
+    let rows: Vec<Props> = []
+    rows.push(row)
+    p.add_table("t", rows)
+    let nested = Props.new()
+    nested.add_str("inner", "v")
+    p.add_nested("n", nested.entries)
+    let out: Vec<u8> = []
+    put_props(mut out, p)
+    let back = decode_props(out)?
+    assert back.bool_value("b") == .Some(true)
+    assert back.u64_value("u") == .Some(42)
+    assert back.i64_value("i") == .Some(-7)
+    assert back.str_value("s") == .Some("Привет".clone())
+    assert (back.strs_value("sl") ?? []).len() == 2
+    assert (back.u64s_value("ul") ?? []) == [1u64, 2, 3].to_vec()
+    let t = back.table_value("t") ?? []
+    assert t.len() == 1
+    assert t[0].u64_value("n") == .Some(5)
+    let n = back.nested_value("n") ?? []
+    assert Props { entries: n }.str_value("inner") == .Some("v".clone())
+}
+
+test "empty and non-UTF8 input fail cleanly" {
+    assert decode_fault([]) == .Some(.Truncated)
+    let bad = b"\x02"
+    assert decode_fault(bad) == .Some(.BadVersion)
+}
+
+test "duplicate node ids fail validation" {
+    let kids: Vec<Node> = []
+    kids.push(text("same", "a", .Body))
+    kids.push(text("same", "b", .Body))
+    let f = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids), effects: [] }
+    assert fault_of(f) == .Some(.DuplicateId)
+}
+
+test "raw colors and fonts are rejected" {
+    let n = text("t.one", "hi", .Body)
+    n.props.add_str("color", "#ff0000")
+    let kids: Vec<Node> = []
+    kids.push(move n)
+    let f = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids), effects: [] }
+    assert fault_of(f) == .Some(.RawStyleForbidden)
+}
+
+test "secure field never carries text" {
+    let n = secure_field(on_secure_field("f.secret"), "Token", 3)
+    assert !n.props.has("text")
+    validate_frame(Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", { let k: Vec<Node> = []; k.push(move n); move k }), effects: [] })?
+    let bad = secure_field(on_secure_field("f.secret"), "Token", 3)
+    bad.props.add_str("text", "hunter2")
+    let kids: Vec<Node> = []
+    kids.push(move bad)
+    let f = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids), effects: [] }
+    assert fault_of(f) == .Some(.SecretPropForbidden)
+}
+
+test "interactive control requires an accessible name" {
+    let b = button(on_press("b.save"), "   ", .Primary, .Normal)
+    let kids: Vec<Node> = []
+    kids.push(move b)
+    let f = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids), effects: [] }
+    assert fault_of(f) == .Some(.MissingAccessibleName)
+}
+
+test "only one modal is allowed at a time" {
+    let kids: Vec<Node> = []
+    let a1: Vec<DialogAction> = [DialogAction { key: "ok".clone(), label: "OK".clone(), role: .Primary }].to_vec()
+    let a2: Vec<DialogAction> = [DialogAction { key: "ok".clone(), label: "OK".clone(), role: .Primary }].to_vec()
+    kids.push(dialog(on_dialog("d.one"), "One", "", a1))
+    kids.push(dialog(on_dialog("d.two"), "Two", "", a2))
+    let f = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids), effects: [] }
+    assert fault_of(f) == .Some(.MultipleModals)
+}
+
+test "large list must send a window, small list sends every row" {
+    let big: Vec<ListRow> = []
+    for i in 0..201 {
+        big.push(ListRow { key: "row-${i}", label: "Row ${i}" })
+    }
+    let n = list(on_list("l.big"), "Big", 201, 0, big, "")
+    let kids: Vec<Node> = []
+    kids.push(move n)
+    let f = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids), effects: [] }
+    assert fault_of(f) == .Some(.BadListWindow)
+
+    let win = list_window_for(10000, 100, 20)
+    assert win.start == 90
+    assert win.len == 40
+    let rows: Vec<ListRow> = []
+    for i in 0..win.len {
+        let idx = win.start + i
+        rows.push(ListRow { key: "row-${idx}", label: "Row ${idx}" })
+    }
+    let ok_list = list(on_list("l.big"), "Big", 10000, 100, rows, "")
+    let kids2: Vec<Node> = []
+    kids2.push(move ok_list)
+    validate_frame(Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids2), effects: [] })?
+
+    let small_rows: Vec<ListRow> = [ListRow { key: "a".clone(), label: "A".clone() }].to_vec()
+    let bad = list(on_list("l.small"), "Small", 2, 0, small_rows, "")
+    let kids3: Vec<Node> = []
+    kids3.push(move bad)
+    let f3 = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids3), effects: [] }
+    assert fault_of(f3) == .Some(.BadListWindow)
+}
+
+test "unknown optional props are ignored, unknown tags fail" {
+    let n = text("t.one", "hi", .Body)
+    n.props.add_str("tooltip", "extra")
+    let kids: Vec<Node> = []
+    kids.push(move n)
+    validate_frame(Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", move kids), effects: [] })?
+
+    let f = Frame {
+        version: 1
+        sequence: 1
+        root: root("T", "light", "en-US", { let k: Vec<Node> = []; k.push(text("zzz", "hi", .Body)); move k })
+        effects: []
+    }
+    let bytes = encode_frame(f)
+    // Layout: version(1) + seq(8) + id root(4+4) + kind(1) + props count(4) + 3 props ... find node "a" tag by scanning.
+    let bytes2 = bytes.clone()
+    let pos = std.bytes.find(bytes2, 0, bytes2.len(), std.bytes.of_str("zzz"))
+    assert pos < bytes2.len()
+    // "zzz" is the child id string; the kind tag follows the 3 id bytes.
+    let mut_bad: Vec<u8> = bytes.clone()
+    mut_bad[pos + 3] = 99
+    assert decode_fault(mut_bad) == .Some(.BadTag)
+
+    let mut_trail: Vec<u8> = bytes.clone()
+    mut_trail.push(0)
+    assert decode_fault(mut_trail) == .Some(.TrailingBytes)
+
+    let mut_trunc: Vec<u8> = []
+    for i in 0..bytes.len() - 3 { mut_trunc.push(bytes[i]) }
+    assert decode_fault(mut_trunc) == .Some(.Truncated)
+}
+
+test "list window clamps and overscans" {
+    let w = list_window(10000, 0, 20, 10)
+    assert w.start == 0
+    assert w.len == 30
+    let w2 = list_window(10000, 9995, 20, 10)
+    assert w2.start == 9985
+    assert w2.len == 15
+    let w3 = list_window(10000, 50000, 20, 10)
+    assert w3.start == 9989
+    assert w3.len == 11
+    let w4 = list_window(0, 5, 20, 10)
+    assert w4.start == 0
+    assert w4.len == 0
+    let w5 = list_window(500, 100, 50, 1000)
+    assert w5.start == 0
+    assert w5.len == 250
+    let whole = list_window_for(200, 50, 20)
+    assert whole.start == 0
+    assert whole.len == 200
+    let win = list_window_for(201, 100, 20)
+    assert win.start == 90
+    assert win.len == 40
+}
+
+test "text revisions accept newer edits and reject stale echoes" {
+    assert accept_text_change(0, 1)
+    assert !accept_text_change(3, 3)
+    assert !accept_text_change(3, 2)
+    assert accept_text_change(3, 4)
+    assert bumped_revision(0) == 1
+    assert bumped_revision(41) == 42
+    assert bumped_revision(std.u64.MAX) == std.u64.MAX
+}
+
+test "effect validation checks built-ins" {
+    let ok = http_get(1, "https://example.com/", "screen.network")
+    let f = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", []), effects: [ok.clone()].to_vec() }
+    validate_frame(f)?
+    let insecure = http_get(2, "http://example.com/", "screen.network")
+    let f2 = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", []), effects: [insecure].to_vec() }
+    assert fault_of(f2) == .Some(.BadEffect)
+    let dup1 = storage_get(5, "k", "app")
+    let dup2 = storage_get(5, "k", "app")
+    let effects: Vec<Effect> = []
+    effects.push(dup1)
+    effects.push(dup2)
+    let f3 = Frame { version: 1, sequence: 1, root: root("T", "light", "en-US", []), effects: move effects }
+    assert fault_of(f3) == .Some(.BadEffect)
+}
+
+test "json dump prints the tree and redacts secret effect values" {
+    let kids: Vec<Node> = []
+    kids.push(button(on_press("b.save"), "Save", .Primary, .Normal))
+    let eff = secret_set(9, "api_token", "s3cret-value", "screen.form")
+    let effects: Vec<Effect> = []
+    effects.push(eff)
+    let f = Frame { version: 1, sequence: 3, root: root("Demo", "dark", "th-TH", move kids), effects: move effects }
+    let text = std.text.from_utf8(frame_json(f))?
+    assert text.contains("\"type\":\"button\"")
+    assert text.contains("\"label\":\"Save\"")
+    assert text.contains("\"type\":\"secret.set\"")
+    assert text.contains("<redacted>")
+    assert !text.contains("s3cret-value")
+    assert text.contains("\"sequence\":3")
+    let ev = Event { version: 1, node: "f.name".clone(), kind: .Change, payload: { let p = Props.new(); p.add_u64("revision", 4); p.add_str("text", "Ada"); p } }
+    let ej = std.text.from_utf8(event_json(ev))?
+    assert ej.contains("\"kind\":\"change\"")
+    assert ej.contains("\"revision\":4")
+}
+
+test "effect results parse and lifecycle round-trip" {
+    let payload = effect_result_payload(12, .Timeout, { let p = Props.new(); p.add_str("message", "slow"); p })
+    let ev = Event { version: 1, node: "app".clone(), kind: .EffectResult, payload }
+    let back = decode_event(encode_event(ev))?
+    assert back.kind == .EffectResult
+    let .Some(res) = parse_effect_result(back) else { assert false; return }
+    assert res.request_id == 12
+    assert res.status == .Timeout
+    assert res.result.str_value("message") == .Some("slow".clone())
+    assert parse_effect_result(Event { version: 1, node: "x".clone(), kind: .Press, payload: Props.new() }).is_none()
+}
+
+test "host info round-trips and rejects bad values" {
+    let h = HostInfo { platform: "macos".clone(), locale: "th-TH".clone(), appearance: "dark".clone(), text_scale: 120, reduce_motion: true, high_contrast: false }
+    let back = decode_host_info(encode_host_info(h))?
+    assert back.platform == "macos"
+    assert back.locale == "th-TH"
+    assert back.appearance == "dark"
+    assert back.text_scale == 120
+    assert back.reduce_motion
+    assert !back.high_contrast
+    let bad = Props.new()
+    bad.add_str("platform", "macos")
+    bad.add_str("appearance", "neon")
+    let out: Vec<u8> = []
+    put_props(mut out, bad)
+    let failed = try { let _ = decode_host_info(out)?; false } catch { _ => true }
+    assert failed
+}
