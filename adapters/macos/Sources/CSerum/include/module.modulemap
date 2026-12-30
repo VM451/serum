@@ -1,0 +1,4 @@
+module CSerum {
+    header "serum.h"
+    export *
+}
