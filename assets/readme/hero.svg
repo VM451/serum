@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">Serum — native UI framework for Blood</title>
+  <desc id="desc">Serum hero. App state and UI logic are written once in Blood, then rendered through a small C ABI with SwiftUI and AppKit on macOS and WinUI 3 on Windows. The Windows host is source only and has not been compiled or run yet.</desc>
+
+  <defs>
+    <linearGradient id="serum-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2F80ED"/>
+      <stop offset="1" stop-color="#16B8A6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="420" rx="24" fill="#0A1220"/>
+  <rect x="0.5" y="0.5" width="1199" height="419" rx="23.5" fill="none" stroke="#1D2C42"/>
+
+  <g id="brand" transform="translate(64 52)">
+    <rect width="56" height="56" rx="13" fill="url(#serum-bg)"/>
+    <path d="M28 10c-7.3 10.1-13.4 17.2-13.4 25.2a13.4 13.4 0 0 0 26.8 0c0-8-6.1-15.1-13.4-25.2Z" fill="#FFFFFF" fill-opacity="0.96"/>
+    <path d="M20.8 31.8a7.2 7.2 0 0 0 7.2 7.2" fill="none" stroke="#2F80ED" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.55"/>
+  </g>
+
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <text x="136" y="87" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18.5" letter-spacing="1.8" fill="#7FD8C6">BLOOD UI FRAMEWORK · V0</text>
+    <text x="64" y="176" font-size="78" font-weight="700" letter-spacing="-1.5" fill="#F4F8FD">Serum</text>
+    <text x="64" y="222" font-size="28" font-weight="600" fill="#DCE8F7">Write once in Blood. Render native.</text>
+    <text x="64" y="262" font-size="20" fill="#9FB0C6">App state, update and view logic live in Blood. Native hosts</text>
+    <text x="64" y="291" font-size="20" fill="#9FB0C6">render one versioned frame tree over a small C ABI.</text>
+
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" text-anchor="middle">
+      <rect x="64" y="322" width="64" height="34" rx="9" fill="#102033" stroke="#223A55"/>
+      <text x="96" y="345" fill="#7FD8C6">v0</text>
+      <rect x="136" y="322" width="152" height="34" rx="9" fill="#102033" stroke="#223A55"/>
+      <text x="212" y="345" fill="#BFD3E8">protocol v1</text>
+      <rect x="296" y="322" width="152" height="34" rx="9" fill="#102033" stroke="#223A55"/>
+      <text x="372" y="345" fill="#BFD3E8">snapshot v2</text>
+      <rect x="456" y="322" width="174" height="34" rx="9" fill="#102033" stroke="#223A55"/>
+      <text x="543" y="345" fill="#BFD3E8">21 node kinds</text>
+    </g>
+  </g>
+
+  <g id="data-flow" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="720" y="40" width="416" height="356" rx="18" fill="#0F1A2B" stroke="#24324A"/>
+    <text x="748" y="74" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" letter-spacing="1.4" fill="#7FD8C6">ONE-WAY DATA FLOW</text>
+
+    <rect x="748" y="92" width="360" height="64" rx="12" fill="#16243A" stroke="#2D405E"/>
+    <text x="768" y="122" font-size="22" font-weight="650" fill="#F3F7FC">Blood core</text>
+    <text x="768" y="144" font-size="18" fill="#9FB0C6">state · update · view</text>
+
+    <line x1="928" y1="156" x2="928" y2="184" stroke="#4C6484" stroke-width="2"/>
+    <path d="M921 178 L928 186 L935 178" fill="none" stroke="#4C6484" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="946" y="178" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#9FB0C6">event bytes</text>
+
+    <rect x="748" y="194" width="360" height="52" rx="12" fill="#132238" stroke="#2F4B6B"/>
+    <text x="928" y="227" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="21" fill="#78C6FF">C ABI · serum_dispatch()</text>
+
+    <line x1="928" y1="246" x2="928" y2="270" stroke="#4C6484" stroke-width="2"/>
+    <path d="M921 264 L928 272 L935 264" fill="none" stroke="#4C6484" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="946" y="267" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#9FB0C6">frame bytes</text>
+
+    <rect x="748" y="284" width="174" height="56" rx="12" fill="#16243A" stroke="#2D405E"/>
+    <text x="762" y="309" font-size="20" font-weight="650" fill="#F3F7FC">macOS</text>
+    <text x="762" y="331" font-size="18" fill="#9FB0C6">SwiftUI + AppKit</text>
+
+    <rect x="934" y="284" width="174" height="56" rx="12" fill="#16243A" stroke="#2D405E"/>
+    <text x="948" y="309" font-size="20" font-weight="650" fill="#F3F7FC">Windows</text>
+    <text x="948" y="331" font-size="18" fill="#9FB0C6">WinUI 3 host*</text>
+
+    <text x="748" y="364" font-size="18" fill="#E7B96A">* Windows host source is written.</text>
+    <text x="748" y="383" font-size="18" fill="#E7B96A">Not compiled or run yet.</text>
+  </g>
+</svg>
