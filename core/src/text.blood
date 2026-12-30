@@ -1,0 +1,18 @@
+/// Text-field revision rules (section 8.1).
+///
+/// The host owns the text while the user types or composes. Every user edit
+/// carries a strictly increasing host revision. The core accepts a change only
+/// when its revision is strictly greater than the core's current revision.
+/// To overwrite text programmatically (for example "Clear"), the core raises
+/// its revision by one and emits the new text with that revision. A host
+/// applies a frame's text only when the frame revision is greater than its
+/// own, and never while IME composition is active.
+namespace serum.core
+
+pub fn accept_text_change(current_revision: u64, event_revision: u64) -> bool {
+    event_revision > current_revision
+}
+
+pub fn bumped_revision(current: u64) -> u64 {
+    if current == std.u64.MAX { current } else { current + 1 }
+}
