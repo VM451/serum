@@ -1,0 +1,345 @@
+/// Reference application update function: (state, event) -> effects.
+namespace serum.reference
+
+priv fn next_request(mut s: State) -> u64 {
+    let id = s.next_id
+    s.next_id += 1
+    id
+}
+
+priv fn clear_draft(mut s: State) {
+    s.name = "".clone()
+    s.name_rev = serum.core.bumped_revision(s.name_rev)
+    s.notify = false
+    s.token = "".clone()
+    s.token_len = 0
+    s.token_rev = serum.core.bumped_revision(s.token_rev)
+    s.form_message = "Draft cleared.".clone()
+    s.dialog = DIALOG_NONE
+}
+
+priv fn go_back(mut s: State) {
+    if s.path.len() > 1 {
+        s.path = s.path.slice(0, s.path.len() - 1)
+    }
+}
+
+priv fn leave_screen_cleanup(mut s: State, new_screen: str) {
+    if screen_of(s.path) == SCREEN_NETWORK && new_screen != SCREEN_NETWORK && s.http_phase == HTTP_LOADING {
+        s.http_req = 0
+        s.http_phase = HTTP_IDLE
+        s.http_message = "Request cancelled when leaving the screen.".clone()
+    }
+}
+
+priv fn select_screen(mut s: State, key: str) {
+    if !is_screen(key) { return }
+    leave_screen_cleanup(mut s, key)
+    let path: Vec<str> = []
+    path.push(key.clone())
+    s.path = path
+}
+
+priv fn request_attention(mut s: State, mut effects: Vec<serum.core.Effect>) {
+    let req = next_request(mut s)
+    s.attention_req = req
+    let payload = serum.core.Props.new()
+    effects.push(serum.core.custom_effect(req, CUSTOM_EFFECT_ATTENTION, serum.core.CUSTOM_TIMEOUT_MS, "app", payload))
+}
+
+priv fn result_detail(res: serum.core.EffectResult) -> str {
+    let msg = res.result.str_value("message") ?? ""
+    if msg.len() == 0 { "".clone() } else { ": ${msg}" }
+}
+
+priv fn apply_profile(mut s: State, p: serum.core.Props) -> bool {
+    let value = p.str_value("value") ?? ""
+    if value.len() == 0 { return false }
+    let lines = value.lines()
+    let got_name = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if line.starts_with("name=") {
+            s.name = line[5..].clone()
+            got_name = true
+        } else if line.starts_with("notify=") {
+            s.notify = line[7..].clone() == "1"
+        } else if line.starts_with("theme=") {
+            let theme = line[6..].clone()
+            if is_theme(theme) { s.theme = theme }
+        }
+    }
+    if got_name {
+        s.name_rev = serum.core.bumped_revision(s.name_rev)
+    }
+    got_name
+}
+
+priv fn handle_effect_result(mut s: State, event: serum.core.Event, mut effects: Vec<serum.core.Effect>) {
+    let _ = effects
+    let .Some(res) = serum.core.parse_effect_result(event) else { return }
+    if res.request_id == s.save_req && s.save_req != 0 {
+        s.save_req = 0
+        if res.status == .Success {
+            s.sync_state = "ok".clone()
+            s.sync_label = "Saved".clone()
+            s.form_message = "Profile saved.".clone()
+        } else {
+            s.sync_state = "error".clone()
+            s.sync_label = "Save failed".clone()
+            s.form_message = "Could not save profile${result_detail(res)}"
+        }
+        return
+    }
+    if res.request_id == s.token_req && s.token_req != 0 {
+        s.token_req = 0
+        if res.status == .Success {
+            s.form_message = "Profile and token saved.".clone()
+        } else {
+            s.sync_state = "error".clone()
+            s.sync_label = "Save failed".clone()
+            s.form_message = "Token was not stored${result_detail(res)}"
+        }
+        return
+    }
+    if res.request_id == s.load_req && s.load_req != 0 {
+        s.load_req = 0
+        if res.status == .Success {
+            if apply_profile(mut s, res.result) {
+                s.form_message = "Saved profile loaded.".clone()
+            } else {
+                s.form_message = "Saved profile was not readable.".clone()
+            }
+        } else {
+            s.form_message = "No saved profile found${result_detail(res)}"
+        }
+        return
+    }
+    if res.request_id == s.http_req && s.http_req != 0 {
+        s.http_req = 0
+        if res.status == .Success {
+            s.http_status = res.result.u64_value("status") ?? 0
+            s.http_bytes = res.result.u64_value("bytes") ?? 0
+            s.http_phase = HTTP_SUCCESS
+            s.http_message = "HTTP ${s.http_status} - ${s.http_bytes} bytes received."
+        } else if res.status == .Timeout {
+            s.http_phase = HTTP_TIMEOUT
+            s.http_message = "Request timed out. Press Retry fetch to try again.".clone()
+        } else if res.status == .Cancelled {
+            s.http_phase = HTTP_CANCELLED
+            s.http_message = "Request cancelled.".clone()
+        } else {
+            s.http_phase = HTTP_FAILURE
+            s.http_message = "Request failed${result_detail(res)}"
+        }
+        return
+    }
+    if res.request_id == s.attention_req && s.attention_req != 0 {
+        s.attention_req = 0
+        return
+    }
+    // Results for a destroyed screen or stale request are dropped safely.
+}
+
+priv fn handle_press(mut s: State, ev: serum.core.Event, mut effects: Vec<serum.core.Effect>) {
+    let node = ev.node
+    if node == "b.save" {
+        let req = next_request(mut s)
+        s.save_req = req
+        let flag: u64 = if s.notify { 1 } else { 0 }
+        let value = "name=${s.name}\nnotify=${flag}\ntheme=${s.theme}"
+        effects.push(serum.core.storage_set(req, PROFILE_KEY, value, "screen.form"))
+        s.sync_state = "busy".clone()
+        s.sync_label = "Saving...".clone()
+        s.form_message = "Saving profile...".clone()
+        if s.token_len > 0 {
+            let treq = next_request(mut s)
+            s.token_req = treq
+            effects.push(serum.core.secret_set(treq, TOKEN_KEY, s.token, "screen.form"))
+            s.token = "".clone()
+            s.token_len = 0
+            s.token_rev = serum.core.bumped_revision(s.token_rev)
+        }
+        return
+    }
+    if node == "b.load" {
+        let req = next_request(mut s)
+        s.load_req = req
+        effects.push(serum.core.storage_get(req, PROFILE_KEY, "screen.form"))
+        s.form_message = "Loading saved profile...".clone()
+        return
+    }
+    if node == "b.clear" {
+        clear_draft(mut s)
+        return
+    }
+    if node == "b.delete" {
+        s.dialog = DIALOG_DELETE
+        return
+    }
+    if node == "b.nudge" || node == "toolbar.nudge" {
+        request_attention(mut s, mut effects)
+        return
+    }
+    if node == "toolbar.form" {
+        select_screen(mut s, SCREEN_FORM)
+        return
+    }
+    if node == "toolbar.rows" {
+        select_screen(mut s, SCREEN_ROWS)
+        return
+    }
+    if node == "menu.about" {
+        s.dialog = DIALOG_ABOUT
+        return
+    }
+    if node == "menu.delete_draft" {
+        s.dialog = DIALOG_DELETE
+        return
+    }
+    if node == "net.fetch" {
+        if s.http_phase != HTTP_LOADING {
+            let req = next_request(mut s)
+            s.http_req = req
+            s.http_phase = HTTP_LOADING
+            s.http_status = 0
+            s.http_bytes = 0
+            s.http_message = "Fetching ${EXAMPLE_URL} ...".clone()
+            effects.push(serum.core.http_get(req, EXAMPLE_URL, "screen.network"))
+        }
+        return
+    }
+    if node == "rows.back" {
+        go_back(mut s)
+        return
+    }
+}
+
+priv fn handle_change(mut s: State, ev: serum.core.Event) {
+    let node = ev.node
+    if node == "f.name" {
+        let .Some(rev) = ev.payload.u64_value("revision") else { return }
+        let .Some(text) = ev.payload.str_value("text") else { return }
+        if serum.core.accept_text_change(s.name_rev, rev) {
+            s.name = text
+            s.name_rev = rev
+        }
+        return
+    }
+    if node == "f.notify" {
+        let .Some(checked) = ev.payload.bool_value("checked") else { return }
+        s.notify = checked
+        return
+    }
+    if node == "f.token" {
+        let .Some(rev) = ev.payload.u64_value("revision") else { return }
+        let .Some(text) = ev.payload.str_value("text") else { return }
+        if serum.core.accept_text_change(s.token_rev, rev) {
+            s.token_rev = rev
+            s.token_len = text.len()
+            s.token = text
+        }
+        return
+    }
+}
+
+priv fn handle_submit(mut s: State, ev: serum.core.Event) {
+    if ev.node == "f.name" {
+        s.form_message = "Name ready to save.".clone()
+    } else if ev.node == "f.token" {
+        s.form_message = "Token ready to save. It is cleared after save.".clone()
+    }
+}
+
+priv fn handle_select(mut s: State, ev: serum.core.Event) {
+    if ev.node == "nav" {
+        let key = ev.payload.str_value("key") ?? ""
+        select_screen(mut s, key)
+        return
+    }
+    if ev.node == "rows.list" {
+        let key = ev.payload.str_value("key") ?? ""
+        if key.len() == 0 { return }
+        s.selected_key = key.clone()
+        let path: Vec<str> = []
+        path.push(SCREEN_ROWS.clone())
+        path.push(key)
+        s.path = path
+        return
+    }
+    if ev.node == "f.theme" {
+        let key = ev.payload.str_value("key") ?? ""
+        if is_theme(key) { s.theme = key }
+        return
+    }
+}
+
+priv fn handle_range(mut s: State, ev: serum.core.Event) {
+    if ev.node != "rows.list" { return }
+    let .Some(req) = serum.core.range_from_event(ev) else { return }
+    s.rows_first = req.first
+    s.rows_visible = serum.core.clamp_visible(req.visible)
+}
+
+pub fn update(mut s: State, event: serum.core.Event, mut effects: Vec<serum.core.Effect>) {
+    let kind = event.kind
+    if kind == .Lifecycle {
+        let name = event.payload.str_value("name") ?? ""
+        if name == "appearance" {
+            let v = event.payload.str_value("appearance") ?? ""
+            if v == "light" || v == "dark" { s.appearance = v }
+        } else if name == "locale" {
+            let v = event.payload.str_value("locale") ?? ""
+            if v.len() > 0 { s.locale = v }
+        }
+        return
+    }
+    if kind == .EffectResult {
+        handle_effect_result(mut s, event, mut effects)
+        return
+    }
+    if kind == .Press {
+        handle_press(mut s, event, mut effects)
+        return
+    }
+    if kind == .Change {
+        handle_change(mut s, event)
+        return
+    }
+    if kind == .Submit {
+        handle_submit(mut s, event)
+        return
+    }
+    if kind == .Focus {
+        return
+    }
+    if kind == .Select {
+        handle_select(mut s, event)
+        return
+    }
+    if kind == .Range {
+        handle_range(mut s, event)
+        return
+    }
+    if kind == .Dismiss {
+        s.dialog = DIALOG_NONE
+        return
+    }
+    if kind == .Action {
+        if s.dialog != DIALOG_NONE && event.node == "dialog" {
+            let key = event.payload.str_value("key") ?? ""
+            if key == "delete" {
+                clear_draft(mut s)
+            } else if key == "cancel" {
+                s.dialog = DIALOG_NONE
+            } else if key == "ok" {
+                s.dialog = DIALOG_NONE
+            }
+        }
+        return
+    }
+    if kind == .Back {
+        go_back(mut s)
+        return
+    }
+}
