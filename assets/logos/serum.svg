@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title desc">
+  <title id="title">Serum logo</title>
+  <desc id="desc">A white droplet on a blue-to-teal rounded tile, the Serum project mark.</desc>
+  <defs>
+    <linearGradient id="serum-bg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2F80ED"/>
+      <stop offset="1" stop-color="#16B8A6"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="46" height="46" rx="11" fill="url(#serum-bg)"/>
+  <path d="M24 8.5c-6.3 8.7-11.5 14.8-11.5 21.7a11.5 11.5 0 0 0 23 0c0-6.9-5.2-13-11.5-21.7Z" fill="#FFFFFF" fill-opacity="0.96"/>
+  <path d="M17.8 27.2a6.2 6.2 0 0 0 6.2 6.2" fill="none" stroke="#2F80ED" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.55"/>
+</svg>
