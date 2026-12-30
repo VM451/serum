@@ -98,13 +98,15 @@ What this proves:
 ## Platform adapter expansion (authorized ahead of Gate 0)
 
 At the owner's request, experimental host adapters were added for iOS/iPadOS,
-Linux, and Android while desktop Gate 0 remains open:
+Linux, Android (Material 3), and Web (HTML5 + WASM) while desktop Gate 0
+remains open:
 
 | Platform | Location | Host checks performed | Open verification |
 |---|---|---|---|
 | iOS and iPadOS | `adapters/ios/`, `adapters/macos/Sources/SerumMobile/` | Blood `ios-arm64` static library and unsigned `SerumReferenceIOS` target built with Xcode 27.3 (`27C47`), SDK `iphoneos27.3`; processed `Info.plist` passed `apple_ui_gate.py`. | Code signing team, physical-device launch, VoiceOver, Dynamic Type, Thai IME, iPad split-view navigation. |
 | Linux (GTK 4) | `adapters/linux/` | Portable C++17 modules and `async_effects.hpp` syntax-checked with Clang on macOS; `antislop scan` clean. | Linux build and runtime with GTK 4, libsoup 3, libsecret, CMake, Wayland/X11, IME, Orca, scroll virtualization. |
-| Android (arm64) | `adapters/android/` | `build-core.sh`, `AndroidManifest.xml`, JNI signature parity, and `bridge.cpp` syntax check with stub `jni.h` passed on macOS; `antislop scan` clean. | JDK/Gradle/AGP 9.3.2 build, Android SDK 37 / NDK link of `libserum.so` (including 16 KB page alignment), device/IME/accessibility QA. |
+| Android (arm64, Material 3) | `adapters/android/` | Material 3 (`material:1.14.0`, `appcompat:1.8.0`, `core:1.20.0`), `Theme.Serum`, `xmllint`, `build-core.sh`, JNI parity, `bridge.cpp` syntax check with stub `jni.h`, 14 WCAG color pairs, and `antislop scan` passed on macOS. | JDK/Gradle/AGP 9.3.2 build, Android SDK 37 / NDK link of `libserum.so` (including 16 KB page alignment), dynamic color, IME, and TalkBack QA on hardware. |
+| Web (HTML5 + WASM) | `adapters/web/` | Blood `wasm32-unknown-unknown` cdylib built a 185 KB zero-import `serum.wasm`; `node --test` passed 10/10 tests (all 58 golden frames, 8 scenarios, and live WASM trap recovery); `antislop scan` clean. | Browser layout (desktop/tablet/mobile), real Thai/CJK IME, screen readers, live HTTPS CORS requests, and server-backed or WebCrypto secret storage. |
 
 ## Limits of Gate 0 evidence
 

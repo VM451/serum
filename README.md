@@ -8,10 +8,11 @@ C ABI, and thin hosts render it with real platform controls. No webview, no JS
 runtime, no custom UI renderer.
 
 > **v0 status:** macOS builds and passes automated tests (61 Swift tests, 998
-> portable C++ checks). `SerumReferenceIOS` cross-builds for `arm64`. Windows,
-> Linux, and Android hosts are source-only and not yet built on target
-> toolchains. Gate 0 remains open for Windows execution and live Thai IME. See
-> [Gate 0](docs/gate0.md) and [Verification](docs/verification.md).
+> portable C++ checks). `SerumReferenceIOS` cross-builds for `arm64`. Web builds
+> a 185 KB zero-import `serum.wasm` and passes 10/10 Node/conformance tests.
+> Windows, Linux, and Android Material 3 hosts are source-only pending target
+> toolchains. Gate 0 remains open. See [Gate 0](docs/gate0.md) and
+> [Verification](docs/verification.md).
 
 ## Why Serum stands apart
 
@@ -24,12 +25,13 @@ runtime, no custom UI renderer.
 | Built-in trap recovery & zero-secret snapshots | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Protocol-level windowed lists (> 200 rows) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Golden-frame conformance across hosts | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Multi-platform targets (desktop + mobile) | 🧪 5 hosts† | ✅ | ✅ | ⚠️ Varies | ✅ |
+| Multi-platform targets (desktop + mobile + web) | 🧪 6 hosts† | ✅ | ✅ | ⚠️ Varies | ✅ |
 | Mature production ecosystem | ❌ v0 | ✅ | ✅ | ⚠️ Growing | ✅ |
 
 \* Covers common GPU/webview Rust UI frameworks (such as Dioxus, Slint, and
-egui). † macOS tested; iOS/iPadOS arm64 builds unsigned; Windows, Linux, and
-Android await target toolchain and device runs. See [Logo sources](assets/logos/README.md).
+egui). † macOS tested; iOS/iPadOS arm64 builds unsigned; Web WASM + Node tests
+pass (browser QA open); Windows, Linux, and Android await target toolchains.
+See [Logo sources](assets/logos/README.md).
 
 ## Platforms
 
@@ -39,12 +41,12 @@ Android await target toolchain and device runs. See [Logo sources](assets/logos/
 | <img src="assets/logos/windows.svg" width="20" height="20" alt="Windows logo" align="absmiddle"> **Windows** (x64) | WinUI 3 + C++17 | Portable tests pass on macOS; MSVC/WinUI build open |
 | <img src="assets/logos/ios.svg" width="20" height="20" alt="iOS logo" align="absmiddle"> **iOS & iPadOS** (`arm64`) | SwiftUI + UIKit (`SerumMobile`) | Unsigned Xcode 27.3 build passes; signing & device QA open |
 | <img src="assets/logos/linux.svg" width="20" height="20" alt="Linux logo" align="absmiddle"> **Linux** (GTK 4) | GTK 4 + libsoup 3 + libsecret | Source & portable C++ syntax checked; Linux build open |
-| <img src="assets/logos/android.svg" width="20" height="20" alt="Android logo" align="absmiddle"> **Android** (`arm64-v8a`) | Framework Views + JNI | Source & `bridge.cpp` syntax checked; SDK/NDK build open |
-| <img src="assets/logos/web.svg" width="20" height="20" alt="Web logo" align="absmiddle"> **Web** | HTML controls + WASM | Planned |
+| <img src="assets/logos/android.svg" width="20" height="20" alt="Android logo" align="absmiddle"> **Android** (`arm64-v8a`) | Material 3 (`1.14.0`) + JNI | Source, XML, contrast & `bridge.cpp` checked; SDK/NDK open |
+| <img src="assets/logos/web.svg" width="20" height="20" alt="Web logo" align="absmiddle"> **Web** (`wasm32`) | HTML5 + WASM (`185 KB`, 0 imports) | Builds & 10/10 Node/golden tests pass; browser QA open |
 
 Adapters reuse the same Blood reference app and golden frames. iOS/iPadOS,
-Linux, and Android were added ahead of Gate 0 closure at the owner's request.
-See [Blood 0.0.28 targets](https://github.com/anomalyco/blood/blob/v0.0.28/docs/targets.md).
+Linux, Android, and Web were added ahead of Gate 0 closure at the owner's
+request. See [Blood 0.0.28 targets](https://github.com/anomalyco/blood/blob/v0.0.28/docs/targets.md).
 
 ## Quick start
 
@@ -66,7 +68,8 @@ Create a new app from the reference template:
 
 Platform guides: [iOS/iPadOS](adapters/ios/README.md) ·
 [Windows](docs/windows.md) · [Linux](adapters/linux/README.md) ·
-[Android](adapters/android/README.md) · [All commands](docs/getting-started.md)
+[Android](adapters/android/README.md) · [Web](adapters/web/README.md) ·
+[All commands](docs/getting-started.md)
 
 ## Highlights
 

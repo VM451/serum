@@ -3,8 +3,9 @@
 This guide takes a clean macOS machine to a running Serum app. Other platform
 hosts are documented in `docs/windows.md` (WinUI 3, not yet verified on
 Windows), `adapters/ios/README.md` (unsigned arm64 cross-build verified),
-`adapters/linux/README.md` (source only), and `adapters/android/README.md`
-(source only).
+`adapters/linux/README.md` (source only), `adapters/android/README.md`
+(Material 3 source only), and `adapters/web/README.md` (185 KB WASM build and
+Node conformance tests verified; browser QA open).
 
 ## 1. Install the pinned toolchain
 
