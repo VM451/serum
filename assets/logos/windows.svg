@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title desc">
+  <title id="title">Windows logo</title>
+  <desc id="desc">The blue four-pane Windows mark on a white rounded tile.</desc>
+  <rect x="0.5" y="0.5" width="47" height="47" rx="10" fill="#FFFFFF" stroke="#DCE3EA"/>
+  <svg x="11" y="11" width="26" height="26" viewBox="0 0 128 128">
+    <path fill="#0078d4" d="M67.328 67.331h60.669V128H67.328zm-67.325 0h60.669V128H.003zM67.328 0h60.669v60.669H67.328zM.003 0h60.669v60.669H.003z"/>
+  </svg>
+</svg>
