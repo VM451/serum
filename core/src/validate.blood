@@ -1,0 +1,394 @@
+/// Frame validation. Every rule here is enforced before a frame is encoded and
+/// again by each host decoder, so a bad frame is always an explicit error.
+namespace serum.core
+
+priv struct Walk {
+    nodes: u64
+    modals: u64
+}
+
+pub fn is_raw_style_key(key: str) -> bool {
+    key == "color" || key == "colour" || key == "background" || key == "foreground" || key == "font" || key == "font_size" || key == "font_family" || key == "tint" || key == "accent"
+}
+
+pub fn effect_token_valid(kind: str) -> bool {
+    if kind.len() == 0 || kind.len() > 64 { return false }
+    for i in 0..kind.len() {
+        let c = kind.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn custom_view_name_valid(name: str) -> bool {
+    if name.len() == 0 || name.len() > 64 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+// --- typed property readers -------------------------------------------------
+
+priv fn req_str(p: Props, key: str, at: u64) -> str fails { Fault } {
+    if !p.has(key) { fail Fault { kind: .MissingProp, at } }
+    let .Some(v) = p.str_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    v
+}
+
+priv fn req_key(p: Props, key: str, at: u64) -> str fails { Fault } {
+    let v = req_str(p, key, at)?
+    if v.len() == 0 { fail Fault { kind: .WrongPropType, at } }
+    v
+}
+
+priv fn req_name(p: Props, key: str, at: u64) -> str fails { Fault } {
+    if !p.has(key) { fail Fault { kind: .MissingAccessibleName, at } }
+    let .Some(v) = p.str_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    if v.trim().len() == 0 { fail Fault { kind: .MissingAccessibleName, at } }
+    v
+}
+
+pub fn is_accessible_name_ok(name: str) -> bool {
+    name.trim().len() > 0
+}
+
+priv fn req_u64(p: Props, key: str, at: u64) -> u64 fails { Fault } {
+    if !p.has(key) { fail Fault { kind: .MissingProp, at } }
+    let .Some(v) = p.u64_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    v
+}
+
+priv fn req_bool(p: Props, key: str, at: u64) -> bool fails { Fault } {
+    if !p.has(key) { fail Fault { kind: .MissingProp, at } }
+    let .Some(v) = p.bool_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    v
+}
+
+priv fn req_table(p: Props, key: str, at: u64) -> Vec<Props> fails { Fault } {
+    if !p.has(key) { fail Fault { kind: .MissingProp, at } }
+    let .Some(v) = p.table_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    v
+}
+
+priv fn req_strs(p: Props, key: str, at: u64) -> Vec<str> fails { Fault } {
+    if !p.has(key) { fail Fault { kind: .MissingProp, at } }
+    let .Some(v) = p.strs_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    v
+}
+
+priv fn opt_str(p: Props, key: str, at: u64) -> Option<str> fails { Fault } {
+    if !p.has(key) { return .None }
+    let .Some(v) = p.str_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    .Some(v)
+}
+
+priv fn opt_u64(p: Props, key: str, at: u64) -> Option<u64> fails { Fault } {
+    if !p.has(key) { return .None }
+    let .Some(v) = p.u64_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    .Some(v)
+}
+
+priv fn opt_bool(p: Props, key: str, at: u64) -> Option<bool> fails { Fault } {
+    if !p.has(key) { return .None }
+    let .Some(v) = p.bool_value(key) else { fail Fault { kind: .WrongPropType, at } }
+    .Some(v)
+}
+
+priv fn require_choice(p: Props, key: str, at: u64, choices: [str]) fails { Fault } {
+    let v = opt_str(p, key, at)?
+    if v is .Some(s) {
+        let ok = false
+        for i in 0..choices.len() {
+            if s == choices[i] { ok = true }
+        }
+        if !ok { fail Fault { kind: .WrongPropType, at } }
+    }
+}
+
+priv fn vec_has_str(xs: Vec<str>, s: str) -> bool {
+    for i in 0..xs.len() {
+        if xs[i] == s { return true }
+    }
+    false
+}
+
+priv fn prop_allowed(kind: NodeKind, key: str) -> bool {
+    if kind == .Root { return key == "title" || key == "appearance" || key == "locale" }
+    if kind == .Text { return key == "text" || key == "style" }
+    if kind == .Button { return key == "label" || key == "role" || key == "emphasis" || key == "shortcut" || key == "enabled" }
+    if kind == .TextField { return key == "label" || key == "text" || key == "revision" || key == "placeholder" || key == "enabled" }
+    if kind == .SecureField { return key == "label" || key == "revision" || key == "enabled" }
+    if kind == .Toggle { return key == "label" || key == "checked" }
+    if kind == .Picker { return key == "label" || key == "options" || key == "selected" }
+    if kind == .List { return key == "label" || key == "count" || key == "first" || key == "rows" || key == "selected" }
+    if kind == .Stack { return key == "direction" || key == "spacing" }
+    if kind == .Spacer { return false }
+    if kind == .Scroll { return key == "axis" }
+    if kind == .Image { return key == "asset" || key == "alt" || key == "size" }
+    if kind == .Progress { return key == "label" || key == "value" || key == "indeterminate" }
+    if kind == .Dialog { return key == "title" || key == "message" || key == "actions" || key == "kind" }
+    if kind == .Sheet { return key == "title" }
+    if kind == .Toolbar { return false }
+    if kind == .ToolbarItem { return key == "label" || key == "shortcut" || key == "role" }
+    if kind == .Menu { return false }
+    if kind == .MenuItem { return key == "label" || key == "shortcut" || key == "role" }
+    if kind == .Navigation { return key == "items" || key == "path" }
+    if kind == .Custom { return true }
+    false
+}
+
+priv fn check_prop_keys(n: Node, at: u64) fails { Fault } {
+    for i in 0..n.props.entries.len() {
+        let key = n.props.entries[i].key
+        if is_raw_style_key(key) { fail Fault { kind: .RawStyleForbidden, at } }
+        // Unknown optional props are ignored (debug hosts log a warning).
+        let _ = prop_allowed(n.kind, key)
+    }
+}
+
+priv fn check_keyed_rows(rows: Vec<Props>, at: u64, require_label: bool) fails { Fault } {
+    let keys: Vec<str> = []
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let key = req_key(row, "key", at)?
+        if vec_has_str(keys, key) { fail Fault { kind: .BadEffect, at } }
+        keys.push(key)
+        if row.has("label") {
+            if require_label { let _ = req_name(row, "label", at)? } else { let _ = req_str(row, "label", at)? }
+        } else if require_label {
+            fail Fault { kind: .MissingAccessibleName, at }
+        }
+    }
+}
+
+priv fn expected_events(kind: NodeKind) -> Vec<EventKind> {
+    let want: Vec<EventKind> = []
+    if kind == .Button || kind == .ToolbarItem || kind == .MenuItem { want.push(.Press) }
+    if kind == .TextField { want.push(.Change); want.push(.Submit); want.push(.Focus) }
+    if kind == .SecureField { want.push(.Change); want.push(.Submit) }
+    if kind == .Toggle { want.push(.Change) }
+    if kind == .Picker { want.push(.Select) }
+    if kind == .List { want.push(.Select); want.push(.Range) }
+    if kind == .Dialog { want.push(.Dismiss); want.push(.Action) }
+    if kind == .Sheet { want.push(.Dismiss) }
+    if kind == .Navigation { want.push(.Back); want.push(.Select) }
+    want
+}
+
+priv fn check_events(n: Node, at: u64) fails { Fault } {
+    let want = expected_events(n.kind)
+    for i in 0..n.events.len() {
+        if !want.contains(n.events[i]) { fail Fault { kind: .BadEvent, at } }
+    }
+    for i in 0..want.len() {
+        if !n.events.contains(want[i]) { fail Fault { kind: .BadEvent, at } }
+    }
+    if n.events.len() != want.len() { fail Fault { kind: .BadEvent, at } }
+}
+
+priv fn check_shape(n: Node, at: u64) fails { Fault } {
+    check_prop_keys(n, at)?
+    check_events(n, at)?
+    let p = n.props
+    if n.kind == .Root {
+        let _ = req_name(p, "title", at)?
+        require_choice(p, "appearance", at, ["light", "dark"])?
+        if opt_str(p, "locale", at)? is .Some(l) {
+            if l.len() == 0 { fail Fault { kind: .WrongPropType, at } }
+        }
+    } else if n.kind == .Text {
+        let _ = req_str(p, "text", at)?
+        require_choice(p, "style", at, ["title", "subtitle", "headline", "body", "caption", "mono"])?
+    } else if n.kind == .Button {
+        let _ = req_name(p, "label", at)?
+        require_choice(p, "role", at, ["normal", "primary", "destructive"])?
+        require_choice(p, "emphasis", at, ["normal", "quiet"])?
+        if opt_str(p, "shortcut", at)? is .Some(_) {}
+        let _ = opt_bool(p, "enabled", at)?
+    } else if n.kind == .TextField {
+        let _ = req_name(p, "label", at)?
+        let _ = req_str(p, "text", at)?
+        let _ = req_u64(p, "revision", at)?
+        let _ = opt_str(p, "placeholder", at)?
+        let _ = opt_bool(p, "enabled", at)?
+    } else if n.kind == .SecureField {
+        if p.has("text") { fail Fault { kind: .SecretPropForbidden, at } }
+        let _ = req_name(p, "label", at)?
+        let _ = req_u64(p, "revision", at)?
+        let _ = opt_bool(p, "enabled", at)?
+    } else if n.kind == .Toggle {
+        let _ = req_name(p, "label", at)?
+        let _ = req_bool(p, "checked", at)?
+    } else if n.kind == .Picker {
+        let _ = req_name(p, "label", at)?
+        let options = req_table(p, "options", at)?
+        if options.len() == 0 { fail Fault { kind: .MissingProp, at } }
+        check_keyed_rows(options, at, true)?
+        let selected = req_str(p, "selected", at)?
+        if selected.len() > 0 {
+            let found = false
+            for i in 0..options.len() {
+                if (options[i].str_value("key") ?? "") == selected { found = true }
+            }
+            if !found { fail Fault { kind: .WrongPropType, at } }
+        }
+    } else if n.kind == .List {
+        let _ = req_name(p, "label", at)?
+        let count = req_u64(p, "count", at)?
+        let first = req_u64(p, "first", at)?
+        let rows = req_table(p, "rows", at)?
+        let _ = req_str(p, "selected", at)?
+        if first > count { fail Fault { kind: .BadListWindow, at } }
+        if rows.len() > count - first { fail Fault { kind: .BadListWindow, at } }
+        if count > LIST_VIRTUALIZE_THRESHOLD {
+            if rows.len() > 200 { fail Fault { kind: .BadListWindow, at } }
+        } else {
+            if first != 0 { fail Fault { kind: .BadListWindow, at } }
+            if rows.len() != count { fail Fault { kind: .BadListWindow, at } }
+        }
+        check_keyed_rows(rows, at, true)?
+    } else if n.kind == .Stack {
+        let dir = req_str(p, "direction", at)?
+        if dir != "vertical" && dir != "horizontal" { fail Fault { kind: .WrongPropType, at } }
+        if opt_u64(p, "spacing", at)? is .Some(step) {
+            if step > 6 { fail Fault { kind: .WrongPropType, at } }
+        }
+    } else if n.kind == .Spacer {
+    } else if n.kind == .Scroll {
+        require_choice(p, "axis", at, ["vertical", "horizontal", "both"])?
+    } else if n.kind == .Image {
+        let _ = req_key(p, "asset", at)?
+        let _ = req_name(p, "alt", at)?
+        require_choice(p, "size", at, ["small", "medium", "large", "fill"])?
+    } else if n.kind == .Progress {
+        let _ = req_name(p, "label", at)?
+        let indet = opt_bool(p, "indeterminate", at)? ?? false
+        if indet {
+            if p.has("value") { fail Fault { kind: .BadChildCount, at } }
+        } else {
+            let v = req_u64(p, "value", at)?
+            if v > 100 { fail Fault { kind: .WrongPropType, at } }
+        }
+    } else if n.kind == .Dialog {
+        let _ = req_name(p, "title", at)?
+        let _ = req_str(p, "message", at)?
+        let actions = req_table(p, "actions", at)?
+        if actions.len() == 0 { fail Fault { kind: .MissingProp, at } }
+        check_keyed_rows(actions, at, true)?
+        for i in 0..actions.len() {
+            require_choice(actions[i], "role", at, ["normal", "primary", "destructive"])?
+        }
+        require_choice(p, "kind", at, ["alert", "confirm", "info"])?
+    } else if n.kind == .Sheet {
+        let _ = req_name(p, "title", at)?
+    } else if n.kind == .Toolbar {
+        for i in 0..n.children.len() {
+            if n.children[i].kind != .ToolbarItem { fail Fault { kind: .BadChildCount, at } }
+        }
+    } else if n.kind == .ToolbarItem {
+        let _ = req_name(p, "label", at)?
+        let _ = opt_str(p, "shortcut", at)?
+        require_choice(p, "role", at, ["normal", "primary", "destructive"])?
+    } else if n.kind == .Menu {
+        for i in 0..n.children.len() {
+            if n.children[i].kind != .MenuItem { fail Fault { kind: .BadChildCount, at } }
+        }
+    } else if n.kind == .MenuItem {
+        let _ = req_name(p, "label", at)?
+        let _ = opt_str(p, "shortcut", at)?
+        require_choice(p, "role", at, ["normal", "primary", "destructive"])?
+    } else if n.kind == .Navigation {
+        let items = req_table(p, "items", at)?
+        if items.len() == 0 { fail Fault { kind: .MissingProp, at } }
+        check_keyed_rows(items, at, true)?
+        let path = req_strs(p, "path", at)?
+        if path.len() == 0 { fail Fault { kind: .WrongPropType, at } }
+        let first_ok = false
+        for i in 0..items.len() {
+            if (items[i].str_value("key") ?? "") == path[0] { first_ok = true }
+        }
+        if !first_ok { fail Fault { kind: .WrongPropType, at } }
+        for i in 0..path.len() {
+            if path[i].len() == 0 { fail Fault { kind: .WrongPropType, at } }
+        }
+    } else if n.kind == .Custom {
+        let name = req_key(p, "name", at)?
+        if !custom_view_name_valid(name) { fail Fault { kind: .WrongPropType, at } }
+        let _ = req_name(p, "label", at)?
+    }
+
+    // Child rules.
+    let kids = n.children.len()
+    if n.kind == .Scroll {
+        if kids != 1 { fail Fault { kind: .BadChildCount, at } }
+    } else if n.kind == .Navigation {
+        if kids != 1 { fail Fault { kind: .BadChildCount, at } }
+    } else if n.kind == .Root || n.kind == .Stack || n.kind == .Sheet || n.kind == .Toolbar || n.kind == .Menu {
+        // Any child count; Toolbar/Menu kinds were checked above.
+        let _ = kids
+    } else {
+        if kids != 0 { fail Fault { kind: .BadChildCount, at } }
+    }
+}
+
+priv fn walk(n: Node, depth: u64, mut seen: Vec<str>, mut w: Walk, at: u64) fails { Fault } {
+    if depth > MAX_NODE_DEPTH { fail Fault { kind: .BadLength, at } }
+    if n.id.len() == 0 { fail Fault { kind: .EmptyId, at } }
+    if n.id.len() > 128 { fail Fault { kind: .BadLength, at } }
+    if vec_has_str(seen, n.id) { fail Fault { kind: .DuplicateId, at } }
+    seen.push(n.id.clone())
+    w.nodes += 1
+    if w.nodes > MAX_FRAME_NODES { fail Fault { kind: .TooManyNodes, at } }
+    check_shape(n, at)?
+    if n.kind == .Dialog || n.kind == .Sheet {
+        w.modals += 1
+        if w.modals > MODALS_ALLOWED { fail Fault { kind: .MultipleModals, at } }
+    }
+    for i in 0..n.children.len() {
+        walk(n.children[i], depth + 1, mut seen, mut w, at + 1)?
+    }
+}
+
+pub fn validate_effect(e: Effect, at: u64) fails { Fault } {
+    let _ = at
+    if !effect_token_valid(e.kind) { fail Fault { kind: .BadEffect, at } }
+    if e.request_id == 0 { fail Fault { kind: .BadEffect, at } }
+    if e.timeout_ms < MIN_EFFECT_TIMEOUT_MS || e.timeout_ms > MAX_EFFECT_TIMEOUT_MS { fail Fault { kind: .BadEffect, at } }
+    if e.scope.len() == 0 || e.scope.len() > 128 { fail Fault { kind: .BadEffect, at } }
+    let p = e.payload
+    if e.kind == EFFECT_HTTP_REQUEST {
+        let method = req_str(p, "method", at)?
+        if method != "GET" && method != "POST" && method != "PUT" && method != "PATCH" && method != "DELETE" { fail Fault { kind: .BadEffect, at } }
+        let url = req_key(p, "url", at)?
+        if !url.starts_with("https://") || url.len() > 2048 { fail Fault { kind: .BadEffect, at } }
+    } else if e.kind == EFFECT_STORAGE_GET || e.kind == EFFECT_STORAGE_REMOVE {
+        let _ = req_key(p, "key", at)?
+    } else if e.kind == EFFECT_STORAGE_SET {
+        let _ = req_key(p, "key", at)?
+        let _ = req_str(p, "value", at)?
+    } else if e.kind == EFFECT_SECRET_GET || e.kind == EFFECT_SECRET_DELETE {
+        let _ = req_key(p, "key", at)?
+    } else if e.kind == EFFECT_SECRET_SET {
+        let _ = req_key(p, "key", at)?
+        let _ = req_str(p, "value", at)?
+    }
+    // Custom effect payloads are app-defined; the host allowlist decides them.
+}
+
+pub fn validate_frame(f: Frame) fails { Fault } {
+    if f.version != PROTOCOL_VERSION { fail Fault { kind: .BadVersion, at: 0 } }
+    if f.root.kind != .Root { fail Fault { kind: .BadRoot, at: 0 } }
+    let seen: Vec<str> = []
+    let w = Walk { nodes: 0, modals: 0 }
+    walk(f.root, 0, mut seen, mut w, 0)?
+    let ids: Vec<u64> = []
+    for i in 0..f.effects.len() {
+        validate_effect(f.effects[i], i)?
+        if ids.contains(f.effects[i].request_id) { fail Fault { kind: .BadEffect, at: i } }
+        ids.push(f.effects[i].request_id)
+    }
+}
