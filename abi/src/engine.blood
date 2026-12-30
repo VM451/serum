@@ -1,0 +1,69 @@
+/// Generic Serum ABI engine. One shared hot-box state per app instance, with
+/// sequencing, trap injection and out-parameter rendering.
+namespace serum.abi
+
+pub struct EngineState<S> {
+    pub seq: u64
+    pub state: S
+}
+
+/// Protocol version handshake (u32 for stable C ABI width).
+pub fn protocol_version() -> u32 {
+    1
+}
+
+pub fn create<S: std.Storable + std.Portable>(ops: serum.core.Ops<S>, move host: serum.core.HostInfo, move saved: Vec<u8>) -> u64 {
+    let state = (ops.init)(move host, move saved)
+    let boxed = EngineState<S> { seq: 0, state: move state }
+    let .Ok(h) = std.hot.try_box_new_shared<EngineState<S>>(move boxed) else { return 0u64 }
+    h
+}
+
+/// Apply one event. Returns None for an invalid handle, malformed event or a
+/// core-side render fault (host keeps the last good UI and logs).
+pub fn dispatch<S: std.Storable + std.Portable>(ops: serum.core.Ops<S>, handle: u64, event_bytes: [u8]) -> Option<Vec<u8>> {
+    let decoded = serum.core.decode_event(event_bytes) catch { _ => return .None }
+    if decoded.kind == .DebugTrap {
+        debug_trap()
+    }
+    let event = decoded
+    let produced = std.hot.try_with_box_mut<EngineState<S>, Vec<u8>>(handle, { mut e =>
+        let effects: Vec<serum.core.Effect> = []
+        let _ = (ops.update)(mut e.state, event, mut effects)
+        e.seq += 1
+        let out: Vec<u8> = []
+        (ops.render)(e.state, e.seq, effects, mut out)
+        out
+    })
+    let .Some(out) = produced else { return .None }
+    if out.len() == 0 { return .None }
+    .Some(out)
+}
+
+pub fn snapshot<S: std.Storable + std.Portable>(ops: serum.core.Ops<S>, handle: u64) -> Option<Vec<u8>> {
+    std.hot.try_with_box<EngineState<S>, Vec<u8>>(handle, { (e: EngineState<S>) -> Vec<u8> =>
+        let out: Vec<u8> = []
+        (ops.snapshot)(e.state, mut out)
+        out
+    })
+}
+
+/// JSON dump of the current screen (debug tree inspector).
+pub fn inspect<S: std.Storable + std.Portable>(ops: serum.core.Ops<S>, handle: u64) -> Option<Vec<u8>> {
+    std.hot.try_with_box<EngineState<S>, Vec<u8>>(handle, { (e: EngineState<S>) -> Vec<u8> =>
+        let out: Vec<u8> = []
+        (ops.inspect)(e.state, mut out)
+        out
+    })
+}
+
+pub fn destroy<S: std.Storable + std.Portable>(handle: u64) -> bool {
+    std.hot.try_box_drop<EngineState<S>>(handle)
+}
+
+/// Deliberate trap for F8 recovery tests. Called before any state lock, so the
+/// handle stays intact and the host can discard it and restore a snapshot.
+priv fn debug_trap() {
+    let empty: Vec<u64> = []
+    let _ = empty[0]
+}
