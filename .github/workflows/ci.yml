@@ -1,34 +1,44 @@
 name: CI
 
-# NOTE: this workflow is prepared but has not been executed on GitHub-hosted
-# runners yet. Both jobs require the pinned Blood 0.0.28 toolchain to be
-# available at ~/.blood/bin/blood (or via the BLOOD environment variable /
-# BLOOD_TOOLCHAIN_CACHE secret). See docs/getting-started.md.
-
 on:
   push:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: '0.0.28'
+  BLOOD_JOBS: '2'
+
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Check pinned Blood toolchain (0.0.28)
+      - name: Install and verify pinned Blood toolchain
         run: |
-          export PATH="$HOME/.blood/bin:$PATH"
-          if ! command -v blood >/dev/null 2>&1; then
-            echo "::error::Blood 0.0.28 is required on the runner (install it at ~/.blood/bin/blood)."
-            exit 1
-          fi
-          blood --version
-          blood --version | grep -q "0.0.28"
+          set -euo pipefail
+          asset="blood-$BLOOD_VERSION-macos-arm64.tar.gz"
+          archive="$RUNNER_TEMP/$asset"
+          toolchain="$RUNNER_TEMP/blood"
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$asset" -o "$archive"
+          printf '%s  %s\n' '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1' "$archive" | shasum -a 256 -c -
+          mkdir -p "$toolchain"
+          tar -xzf "$archive" -C "$toolchain"
+          compiler=$(find "$toolchain" -type f -name blood -perm -u+x -print -quit)
+          test -n "$compiler"
+          test "$("$compiler" --version | awk 'NR == 1 {print $2}')" = "$BLOOD_VERSION"
+          dirname "$compiler" >> "$GITHUB_PATH"
+          printf 'BLOOD=%s\n' "$compiler" >> "$GITHUB_ENV"
 
       - name: Blood check and tests
         run: |
-          export PATH="$HOME/.blood/bin:$PATH"
           blood check
           blood test
 
@@ -45,34 +55,82 @@ jobs:
 
   windows-portable:
     runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Check pinned Blood toolchain (0.0.28)
-        shell: pwsh
+      - name: Install and verify pinned Blood toolchain
         run: |
-          $blood = Get-Command blood -ErrorAction SilentlyContinue
-          if (-not $blood) {
-            Write-Error "Blood 0.0.28 is required on the runner (add it to PATH or set BLOOD)."
-            exit 1
+          $asset = "blood-${env:BLOOD_VERSION}-windows-x86_64.zip"
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          $toolchain = Join-Path $env:RUNNER_TEMP "blood"
+          Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v${env:BLOOD_VERSION}/$asset" -OutFile $archive
+          $expected = "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $expected) {
+            throw "Blood archive checksum mismatch"
           }
-          blood --version
-          if (-not ((blood --version | Out-String) -match "0\.0\.28")) { throw "Wrong Blood version; pin 0.0.28" }
+          Expand-Archive -LiteralPath $archive -DestinationPath $toolchain
+          $compiler = Get-ChildItem $toolchain -Recurse -File -Filter blood.exe | Select-Object -First 1
+          if (-not $compiler) { throw "blood.exe missing from the verified archive" }
+          $version = & $compiler.FullName --version
+          if ($LASTEXITCODE -ne 0 -or ($version -split '\s+')[1] -ne $env:BLOOD_VERSION) {
+            throw "Expected Blood $env:BLOOD_VERSION, found $version"
+          }
+          $compiler.DirectoryName >> $env:GITHUB_PATH
 
-      - name: Build Blood static library for Windows
-        shell: pwsh
+      - name: Build Blood DLL, import library, and C header
         run: |
-          New-Item -ItemType Directory -Force -Path build/windows | Out-Null
-          blood build serum.reference.abi --release --emit staticlib --emit-header build/windows/serum.h -o build/windows/serum.lib
-          Copy-Item build/windows/serum.h adapters/windows/include/serum/serum.h -Force
+          New-Item -ItemType Directory -Force -Path build/windows/include/serum | Out-Null
+          blood build serum.reference.abi --target windows-x64 --release --emit cdylib --emit-header build/windows/include/serum/serum.h -o build/windows/serum.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Configure, build and test the portable C++17 adapter
-        shell: pwsh
+      - name: Exercise the DLL from an MSVC C++ host
         run: |
           cmake -S adapters/windows -B build/windows-cmake -A x64
-          cmake --build build/windows-cmake --config Release
-          ctest --test-dir build/windows-cmake -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/windows-cmake --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build/windows-cmake -C Release --output-on-failure --no-tests=error
 
-  # The WinUI 3 host (adapters/windows/winui) has no MSBuild project checked in
-  # yet. Add a windows-winui job once the Visual Studio project builds on a
-  # Windows runner; until then its status is "not compiled or run".
+  ios-build:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install and verify pinned Blood toolchain
+        run: |
+          set -euo pipefail
+          asset="blood-$BLOOD_VERSION-macos-arm64.tar.gz"
+          archive="$RUNNER_TEMP/$asset"
+          toolchain="$RUNNER_TEMP/blood"
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$asset" -o "$archive"
+          printf '%s  %s\n' '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1' "$archive" | shasum -a 256 -c -
+          mkdir -p "$toolchain"
+          tar -xzf "$archive" -C "$toolchain"
+          compiler=$(find "$toolchain" -type f -name blood -perm -u+x -print -quit)
+          test -n "$compiler"
+          test "$("$compiler" --version | awk 'NR == 1 {print $2}')" = "$BLOOD_VERSION"
+          dirname "$compiler" >> "$GITHUB_PATH"
+          printf 'BLOOD=%s\n' "$compiler" >> "$GITHUB_ENV"
+
+      - name: Build Blood static library for iOS arm64
+        run: |
+          mkdir -p adapters/macos/Vendor/ios adapters/macos/Sources/CSerum/include
+          blood build serum.reference.abi --target ios-arm64 --release --emit staticlib \
+            --emit-header adapters/macos/Sources/CSerum/include/serum.h \
+            -o adapters/macos/Vendor/ios/libserum.a
+
+      - name: Cross-build unsigned SerumReferenceIOS app
+        run: |
+          xcodebuild -project adapters/ios/SerumReference.xcodeproj \
+            -scheme SerumReferenceIOS \
+            -destination 'generic/platform=iOS' \
+            -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO build
