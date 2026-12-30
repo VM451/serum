@@ -1,13 +1,11 @@
 # Serum Windows adapter
 
-Status (honest, as of this checkout):
-
 | Part | Status |
 |---|---|
 | Portable C++17 library (`include/`, `src/`) | Built and tested on macOS with clang++ against the Blood static library (Apple clang 21). Not compiled with MSVC yet. |
-| Portable tests (`tests/test_main.cpp`) | Pass on macOS: 997 checks, 8 conformance scenarios through the real Blood ABI, N1 p95 0.27 ms. |
+| Portable tests (`tests/test_main.cpp`) | Exercised on macOS against Blood, including conformance, trap recovery and dispatch timing. |
 | Fuzz harness (`tests/fuzz_decode.cpp`) | Pass on macOS with AddressSanitizer + UBSan. |
-| WinUI 3 host (`winui/`) | Source written against Windows App SDK 1.5 / C++/WinRT. **Not compiled or run**: this build host is macOS and has no Windows SDK. Treat it as a reviewed design draft until the Windows CI job builds it. |
+| WinUI 3 host (`winui/`) | Source written against Windows App SDK 1.5 / C++/WinRT. Native WinUI compilation and live verification are pending. |
 | Windows Gate 0 rows | Not measured. Needs a Windows machine (see `docs/gate0.md`). |
 
 ## Portable core adapter
@@ -41,22 +39,15 @@ C ABI (`include/serum/serum.h`):
 From the repository root:
 
 ```sh
-./tools/serum build                     # builds build/macos/libserum.a (or build/windows/serum.lib)
+./tools/serum build                     # builds build/macos/libserum.a
 clang++ -std=c++17 -O1 -I adapters/windows/include -I adapters/windows/include/serum \
   -I adapters/windows/src adapters/windows/src/{protocol,codec,session,field_sync,reconciler,effects,mini_json,conformance}.cpp \
   adapters/windows/tests/test_main.cpp build/macos/libserum.a -o build/portable/serum_portable_tests
 ./build/portable/serum_portable_tests .
 ```
 
-Or with CMake (on Windows, build `build/windows/serum.lib` first):
-
-```sh
-cmake -S adapters/windows -B build/windows-cmake
-cmake --build build/windows-cmake
-ctest --test-dir build/windows-cmake --output-on-failure
-```
-
-`./tools/serum test` runs these portable tests automatically.
+On macOS, `./tools/serum test` runs these portable tests automatically.
+On Windows, use the [Blood DLL and CMake workflow](../../docs/windows.md#build-and-test-the-c-abi-on-windows).
 
 ## WinUI 3 host (`winui/`)
 
@@ -105,11 +96,10 @@ Windows App SDK workloads):
    `ReferenceHost.*`, `PlatformEffects.*`) to the project.
 3. Add the NuGet packages `Microsoft.WindowsAppSDK` (1.5 or newer) and
    `Microsoft.Windows.CppWinRT`.
-4. Add `include/`, `include/serum/` and `src/` to the include path, add the
-   portable `src/*.cpp` files to the project, and link `build/windows/serum.lib`
-   (also copy `serum.dll` beside the executable if the Blood library is a DLL;
-   the static library is preferred).
-5. Build `x64` (or `arm64`). The XAML compiler generates `App.xaml.g.h` and
+4. Add `build/windows/include` and `adapters/windows/src` to the include path,
+   add the portable `src/*.cpp` files, link `build/windows/serum.lib`, and
+   package `serum.dll` beside the executable.
+5. Build `x64`. The XAML compiler generates `App.xaml.g.h` and
    `MainWindow.xaml.g.h` for the classes declared in the headers.
 
 Until this is built and run on Windows, the WinUI files are unverified. Do not

@@ -4,11 +4,11 @@
 
 | Item | Status |
 |---|---|
-| Portable C++17 adapter (`adapters/windows/include`, `src/`) | **Built and tested on macOS** with clang++ 21 against `build/macos/libserum.a`: 997 checks, 0 failures; conformance 8 scenarios / 58 steps / 173 checks / 0 failures; N1 p95 0.285 ms. |
-| MSVC build of the portable adapter | **Not run** (no Windows toolchain on the build host). Code uses standard C++17 (`std::filesystem::u8path`, `std::optional`, etc.). Expect minor MSVC warning fixes at most. |
-| CMake build (`adapters/windows/CMakeLists.txt`) | Written; **not executed** anywhere yet (`cmake` absent on the build host, no Windows host). |
+| Portable C++17 adapter (`adapters/windows/include`, `src/`) | Built and tested on macOS with Clang against the Blood static library. |
+| MSVC build of the portable adapter | The CI job is configured to link and exercise the Blood DLL. A native Windows run is pending. |
+| CMake build (`adapters/windows/CMakeLists.txt`) | Windows configuration targets the generated C header, import library, and DLL. |
 | WinUI 3 host (`adapters/windows/winui/`) | Source written; **not compiled or run**. XAML code-behind headers (`*.xaml.g.h`) need MSBuild. |
-| Windows Gate 0 / Gate 1 rows / N1–N6 on Windows | **Not measured** — require Windows hardware. |
+| Windows Gate 0 and N1–N6 | Windows execution and measurements are pending. |
 
 Do not report Windows verification as done until the checks below run on
 Windows.
@@ -45,20 +45,24 @@ No WinRT dependency. Mirrors `SerumKit` on macOS:
 See `docs/getting-started.md` §4 or run `./tools/serum test`, which compiles
 and runs `build/portable/serum_portable_tests`.
 
-### Build with CMake (intended Windows path)
+### Build and test the C ABI on Windows
+
+Use a Windows x64 machine with Blood 0.0.28, LLVM with `lld-link`, MSVC,
+the Windows SDK, and CMake. The [Blood release](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
+publishes the Windows compiler archive and its SHA-256 checksum.
 
 ```powershell
-# from repository root, after Blood 0.0.28 is on PATH:
-blood build serum.reference.abi --release --emit staticlib --emit-header build/windows/serum.h -o build/windows/serum.lib
-Copy-Item build/windows/serum.h adapters/windows/include/serum/serum.h -Force
+New-Item -ItemType Directory -Force -Path build/windows/include/serum | Out-Null
+blood build serum.reference.abi --target windows-x64 --release --emit cdylib --emit-header build/windows/include/serum/serum.h -o build/windows/serum.dll
 cmake -S adapters/windows -B build/windows-cmake -A x64
 cmake --build build/windows-cmake --config Release
-ctest --test-dir build/windows-cmake -C Release --output-on-failure
+ctest --test-dir build/windows-cmake -C Release --output-on-failure --no-tests=error
 ```
 
-Note: `serum.lib` must be built for the same architecture as the test
-executable (x64). The portable tests read `conformance/` from the repository
-root passed as `argv[1]` (the CTest test sets this automatically).
+Blood emits `serum.lib` as the DLL's x64 import library. CMake stages
+`serum.dll` beside the C++ test executable and CTest runs from the repository
+root. The suite covers trap and snapshot recovery, 10,000 serialized
+dispatches, and timing for a screen with at least 200 nodes.
 
 ## WinUI 3 host (`winui/`)
 
@@ -95,8 +99,9 @@ Design mirrors the macOS host (`SerumKit` + `SerumReference`):
 Follow `adapters/windows/README.md` §"WinUI 3 host": create a WinUI 3 Blank
 App (C++/WinRT, packaged) project named `SerumReference` in Visual Studio
 2022 with Windows App SDK 1.5+, add the `winui/` sources and the portable
-`src/*.cpp` files, add include paths `include`, `include/serum`, `src`, link
-`build/windows/serum.lib`, and build the XAML code-behind headers via MSBuild.
+`src/*.cpp` files, add include paths `build/windows/include` and
+`adapters/windows/src`, link `build/windows/serum.lib`, and package
+`serum.dll` alongside the executable. MSBuild generates the XAML code-behind headers.
 
 When that builds, run the reference app and record:
 
