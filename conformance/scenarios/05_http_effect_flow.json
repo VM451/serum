@@ -1,0 +1,93 @@
+{
+  "name": "http_effect_flow",
+  "host": { "platform": "macos", "locale": "en-US", "appearance": "light" },
+  "steps": [
+    {
+      "name": "open network screen",
+      "event": { "node": "nav", "kind": "select", "props": { "key": "network" } },
+      "expect": { "exists": ["screen.network"], "absent": ["screen.form"] }
+    },
+    {
+      "name": "fetch starts an HTTPS http.request",
+      "event": { "node": "net.fetch", "kind": "press", "props": {} },
+      "expect": {
+        "effects": [
+          { "type": "http.request", "props": { "method": "GET", "url": "https://example.com/" } }
+        ],
+        "node": { "id": "net.progress", "props": { "indeterminate": true } },
+        "node2": { "id": "net.fetch", "props": { "label": "Fetch example.com" } }
+      }
+    },
+    {
+      "name": "success result",
+      "event": { "node": "app", "kind": "effect_result", "props": { "request_id": 1, "status": "success", "result": { "status": 200, "bytes": 1256 } } },
+      "expect": {
+        "effects": [],
+        "node": { "id": "net.result", "props": { "text": "HTTP 200 - 1256 bytes received." } },
+        "node2": { "id": "net.progress", "props": { "value": 100 } },
+        "exists": ["net.progress"]
+      }
+    },
+    {
+      "name": "progress is complete after success",
+      "event": { "node": "app", "kind": "effect_result", "props": { "request_id": 1, "status": "failure", "result": { "message": "late" } } },
+      "expect": { "node": { "id": "net.result", "props": { "text": "HTTP 200 - 1256 bytes received." } } }
+    },
+    {
+      "name": "start second request",
+      "event": { "node": "net.fetch", "kind": "press", "props": {} },
+      "expect": {
+        "effects": [ { "type": "http.request" } ],
+        "node": { "id": "net.fetch", "props": { "label": "Fetch example.com" } }
+      }
+    },
+    {
+      "name": "failure result",
+      "event": { "node": "app", "kind": "effect_result", "props": { "request_id": 2, "status": "failure", "result": { "message": "offline" } } },
+      "expect": {
+        "node": { "id": "net.result", "props": { "text": "Request failed: offline" } },
+        "node2": { "id": "net.fetch", "props": { "label": "Retry fetch" } }
+      }
+    },
+    {
+      "name": "start third request",
+      "event": { "node": "net.fetch", "kind": "press", "props": {} },
+      "expect": { "effects": [ { "type": "http.request" } ] }
+    },
+    {
+      "name": "timeout result",
+      "event": { "node": "app", "kind": "effect_result", "props": { "request_id": 3, "status": "timeout", "result": {} } },
+      "expect": { "node": { "id": "net.result", "props": { "text": "Request timed out. Press Retry fetch to try again." } } }
+    },
+    {
+      "name": "start fourth request",
+      "event": { "node": "net.fetch", "kind": "press", "props": {} },
+      "expect": { "effects": [ { "type": "http.request" } ] }
+    },
+    {
+      "name": "cancelled result",
+      "event": { "node": "app", "kind": "effect_result", "props": { "request_id": 4, "status": "cancelled", "result": {} } },
+      "expect": { "node": { "id": "net.result", "props": { "text": "Request cancelled." } } }
+    },
+    {
+      "name": "duplicate late result is ignored",
+      "event": { "node": "app", "kind": "effect_result", "props": { "request_id": 4, "status": "failure", "result": { "message": "late" } } },
+      "expect": { "node": { "id": "net.result", "props": { "text": "Request cancelled." } } }
+    },
+    {
+      "name": "start fifth request then leave screen",
+      "event": { "node": "net.fetch", "kind": "press", "props": {} },
+      "expect": { "effects": [ { "type": "http.request" } ] }
+    },
+    {
+      "name": "leaving network screen drops request",
+      "event": { "node": "nav", "kind": "select", "props": { "key": "form" } },
+      "expect": { "exists": ["screen.form"], "absent": ["screen.network", "net.progress"] }
+    },
+    {
+      "name": "late result for destroyed screen is ignored",
+      "event": { "node": "app", "kind": "effect_result", "props": { "request_id": 5, "status": "success", "result": { "status": 200, "bytes": 10 } } },
+      "expect": { "exists": ["screen.form"], "absent": ["net.result"] }
+    }
+  ]
+}

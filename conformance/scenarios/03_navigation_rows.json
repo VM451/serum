@@ -1,0 +1,51 @@
+{
+  "name": "navigation_rows",
+  "host": { "platform": "macos", "locale": "en-US", "appearance": "light" },
+  "steps": [
+    {
+      "name": "open rows screen",
+      "event": { "node": "nav", "kind": "select", "props": { "key": "rows" } },
+      "expect": {
+        "node": { "id": "rows.list", "props": { "count": 10000, "first": 0 }, "rows_len": 30 },
+        "exists": ["screen.rows"],
+        "absent": ["screen.form", "screen.row_detail", "rows.back"]
+      }
+    },
+    {
+      "name": "scroll to row 5000",
+      "event": { "node": "rows.list", "kind": "range", "props": { "first": 5000, "visible": 20 } },
+      "expect": { "node": { "id": "rows.list", "props": { "first": 4990 }, "rows_len": 40 } }
+    },
+    {
+      "name": "select row by key pushes detail",
+      "event": { "node": "rows.list", "kind": "select", "props": { "key": "row-05000" } },
+      "expect": {
+        "node": { "id": "row.detail.label", "props": { "text": "Row 05000 - Inbox" } },
+        "exists": ["screen.row_detail", "rows.back"],
+        "absent": ["rows.list", "screen.rows"]
+      }
+    },
+    {
+      "name": "system back returns to list",
+      "event": { "node": "nav", "kind": "back", "props": {} },
+      "expect": {
+        "exists": ["rows.list"],
+        "absent": ["screen.row_detail", "rows.back"],
+        "node": { "id": "rows.selected", "props": { "text": "Selected: Row 05000 - Inbox" } }
+      }
+    },
+    {
+      "name": "select another row",
+      "event": { "node": "rows.list", "kind": "select", "props": { "key": "row-05001" } },
+      "expect": {
+        "node": { "id": "row.detail.label", "props": { "text": "Row 05001 - Drafts" } },
+        "exists": ["screen.row_detail"]
+      }
+    },
+    {
+      "name": "back button returns to list",
+      "event": { "node": "rows.back", "kind": "press", "props": {} },
+      "expect": { "exists": ["rows.list"], "absent": ["screen.row_detail"] }
+    }
+  ]
+}

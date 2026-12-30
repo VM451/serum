@@ -1,0 +1,54 @@
+{
+  "name": "form_edit",
+  "host": { "platform": "macos", "locale": "en-US", "appearance": "light" },
+  "steps": [
+    {
+      "name": "type a name",
+      "event": { "node": "f.name", "kind": "change", "props": { "revision": 1, "text": "Ada Lovelace" } },
+      "expect": {
+        "node": { "id": "f.name", "props": { "text": "Ada Lovelace", "revision": 1 } },
+        "effects": []
+      }
+    },
+    {
+      "name": "stale echo is ignored",
+      "event": { "node": "f.name", "kind": "change", "props": { "revision": 1, "text": "STALE" } },
+      "expect": { "node": { "id": "f.name", "props": { "text": "Ada Lovelace", "revision": 1 } } }
+    },
+    {
+      "name": "next revision replaces text",
+      "event": { "node": "f.name", "kind": "change", "props": { "revision": 2, "text": "Grace Hopper" } },
+      "expect": { "node": { "id": "f.name", "props": { "text": "Grace Hopper", "revision": 2 } } }
+    },
+    {
+      "name": "toggle notifications",
+      "event": { "node": "f.notify", "kind": "change", "props": { "checked": true } },
+      "expect": { "node": { "id": "f.notify", "props": { "checked": true } } }
+    },
+    {
+      "name": "pick dark theme",
+      "event": { "node": "f.theme", "kind": "select", "props": { "key": "dark" } },
+      "expect": { "node": { "id": "f.theme", "props": { "selected": "dark" } } }
+    },
+    {
+      "name": "submit name field",
+      "event": { "node": "f.name", "kind": "submit", "props": {} },
+      "expect": { "node": { "id": "form.message", "props": { "text": "Name ready to save." } } }
+    },
+    {
+      "name": "clear raises the name revision and resets fields",
+      "event": { "node": "b.clear", "kind": "press", "props": {} },
+      "expect": {
+        "node": { "id": "f.name", "props": { "text": "", "revision": 3 } },
+        "effects": []
+      }
+    },
+    {
+      "name": "old echo after clear is ignored",
+      "event": { "node": "f.name", "kind": "change", "props": { "revision": 2, "text": "OldEcho" } },
+      "expect": {
+        "node": { "id": "f.name", "props": { "text": "", "revision": 3 } }
+      }
+    }
+  ]
+}

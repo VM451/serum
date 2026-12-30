@@ -1,0 +1,21 @@
+{
+  "name": "lifecycle_appearance",
+  "host": { "platform": "macos", "locale": "en-US", "appearance": "light" },
+  "steps": [
+    {
+      "name": "appearance changes to dark",
+      "event": { "node": "app", "kind": "lifecycle", "props": { "name": "appearance", "appearance": "dark" } },
+      "expect": { "node": { "id": "root", "props": { "appearance": "dark" } } }
+    },
+    {
+      "name": "locale changes to Thai",
+      "event": { "node": "app", "kind": "lifecycle", "props": { "name": "locale", "locale": "th-TH" } },
+      "expect": { "node": { "id": "root", "props": { "locale": "th-TH", "appearance": "dark" } } }
+    },
+    {
+      "name": "appearance changes back to light",
+      "event": { "node": "app", "kind": "lifecycle", "props": { "name": "appearance", "appearance": "light" } },
+      "expect": { "node": { "id": "root", "props": { "appearance": "light" } } }
+    }
+  ]
+}

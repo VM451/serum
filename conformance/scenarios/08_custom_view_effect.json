@@ -1,0 +1,29 @@
+{
+  "name": "custom_view_effect",
+  "host": { "platform": "macos", "locale": "en-US", "appearance": "light" },
+  "steps": [
+    {
+      "name": "toolbar nudge emits the custom effect",
+      "event": { "node": "toolbar.nudge", "kind": "press", "props": {} },
+      "expect": {
+        "effects": [ { "type": "reference.attention" } ],
+        "exists": ["form.status"]
+      }
+    },
+    {
+      "name": "form nudge emits another custom effect",
+      "event": { "node": "b.nudge", "kind": "press", "props": {} },
+      "expect": { "effects": [ { "type": "reference.attention" } ] }
+    },
+    {
+      "name": "toolbar shortcut switches to rows",
+      "event": { "node": "toolbar.rows", "kind": "press", "props": {} },
+      "expect": { "exists": ["rows.list"], "absent": ["screen.form"] }
+    },
+    {
+      "name": "toolbar shortcut switches back to form",
+      "event": { "node": "toolbar.form", "kind": "press", "props": {} },
+      "expect": { "exists": ["f.name"], "absent": ["rows.list"] }
+    }
+  ]
+}

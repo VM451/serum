@@ -1,0 +1,61 @@
+{
+  "name": "dialog_lifecycle",
+  "host": { "platform": "macos", "locale": "en-US", "appearance": "light" },
+  "steps": [
+    {
+      "name": "type a name",
+      "event": { "node": "f.name", "kind": "change", "props": { "revision": 1, "text": "Ada" } },
+      "expect": { "node": { "id": "f.name", "props": { "text": "Ada", "revision": 1 } } }
+    },
+    {
+      "name": "open delete dialog",
+      "event": { "node": "b.delete", "kind": "press", "props": {} },
+      "expect": {
+        "node": { "id": "dialog", "props": { "title": "Delete draft?" } },
+        "effects": []
+      }
+    },
+    {
+      "name": "cancel closes dialog and keeps state",
+      "event": { "node": "dialog", "kind": "action", "props": { "key": "cancel" } },
+      "expect": {
+        "absent": ["dialog"],
+        "node": { "id": "f.name", "props": { "text": "Ada", "revision": 1 } }
+      }
+    },
+    {
+      "name": "open about dialog from menu",
+      "event": { "node": "menu.about", "kind": "press", "props": {} },
+      "expect": { "node": { "id": "dialog", "props": { "title": "About Serum" } } }
+    },
+    {
+      "name": "OK closes about dialog",
+      "event": { "node": "dialog", "kind": "action", "props": { "key": "ok" } },
+      "expect": { "absent": ["dialog"] }
+    },
+    {
+      "name": "open delete dialog from menu",
+      "event": { "node": "menu.delete_draft", "kind": "press", "props": {} },
+      "expect": { "node": { "id": "dialog", "props": { "title": "Delete draft?" } } }
+    },
+    {
+      "name": "confirm delete clears draft",
+      "event": { "node": "dialog", "kind": "action", "props": { "key": "delete" } },
+      "expect": {
+        "absent": ["dialog"],
+        "node": { "id": "f.name", "props": { "text": "", "revision": 2 } },
+        "exists": ["form.message"]
+      }
+    },
+    {
+      "name": "dismiss closes dialog",
+      "event": { "node": "b.delete", "kind": "press", "props": {} },
+      "expect": { "exists": ["dialog"] }
+    },
+    {
+      "name": "dismiss event",
+      "event": { "node": "dialog", "kind": "dismiss", "props": {} },
+      "expect": { "absent": ["dialog"] }
+    }
+  ]
+}

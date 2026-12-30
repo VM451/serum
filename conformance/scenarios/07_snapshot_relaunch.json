@@ -1,0 +1,59 @@
+{
+  "name": "snapshot_relaunch",
+  "host": { "platform": "macos", "locale": "en-US", "appearance": "light" },
+  "steps": [
+    {
+      "name": "type a name at revision 2",
+      "event": { "node": "f.name", "kind": "change", "props": { "revision": 2, "text": "Ada" } },
+      "expect": { "node": { "id": "f.name", "props": { "text": "Ada", "revision": 2 } } }
+    },
+    {
+      "name": "toggle notifications",
+      "event": { "node": "f.notify", "kind": "change", "props": { "checked": true } },
+      "expect": { "node": { "id": "f.notify", "props": { "checked": true } } }
+    },
+    {
+      "name": "pick dark theme",
+      "event": { "node": "f.theme", "kind": "select", "props": { "key": "dark" } },
+      "expect": { "node": { "id": "f.theme", "props": { "selected": "dark" } } }
+    },
+    {
+      "name": "open rows screen",
+      "event": { "node": "nav", "kind": "select", "props": { "key": "rows" } },
+      "expect": { "node": { "id": "rows.list", "props": { "count": 10000, "first": 0 } } }
+    },
+    {
+      "name": "scroll rows window",
+      "event": { "node": "rows.list", "kind": "range", "props": { "first": 200, "visible": 15 } },
+      "expect": { "node": { "id": "rows.list", "props": { "first": 190 }, "rows_len": 35 } }
+    },
+    {
+      "name": "relaunch from snapshot keeps the rows window",
+      "relaunch": true,
+      "event": { "node": "app", "kind": "lifecycle", "props": { "name": "resume" } },
+      "expect": {
+        "node": { "id": "rows.list", "props": { "count": 10000, "first": 190 }, "rows_len": 35 },
+        "exists": ["screen.rows"],
+        "absent": ["screen.form"]
+      }
+    },
+    {
+      "name": "relaunch kept form fields",
+      "event": { "node": "nav", "kind": "select", "props": { "key": "form" } },
+      "expect": {
+        "node": { "id": "f.name", "props": { "text": "Ada", "revision": 2 } },
+        "exists": ["f.notify", "f.theme"]
+      }
+    },
+    {
+      "name": "relaunch kept toggle",
+      "event": { "node": "f.notify", "kind": "focus", "props": {} },
+      "expect": { "node": { "id": "f.notify", "props": { "checked": true } } }
+    },
+    {
+      "name": "relaunch kept theme",
+      "event": { "node": "f.theme", "kind": "focus", "props": {} },
+      "expect": { "node": { "id": "f.theme", "props": { "selected": "dark" } } }
+    }
+  ]
+}
