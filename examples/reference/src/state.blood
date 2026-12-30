@@ -1,0 +1,239 @@
+/// Reference application state, row helpers and snapshots.
+namespace serum.reference
+
+pub const SCREEN_FORM: str = "form"
+pub const SCREEN_ROWS: str = "rows"
+pub const SCREEN_NETWORK: str = "network"
+pub const SCREEN_LAB: str = "lab"
+pub const ROW_COUNT: u64 = 10000
+pub const PROFILE_KEY: str = "profile"
+pub const TOKEN_KEY: str = "api_token"
+
+pub const DIALOG_NONE: u8 = 0
+pub const DIALOG_DELETE: u8 = 1
+pub const DIALOG_ABOUT: u8 = 2
+
+pub const HTTP_IDLE: u8 = 0
+pub const HTTP_LOADING: u8 = 1
+pub const HTTP_SUCCESS: u8 = 2
+pub const HTTP_FAILURE: u8 = 3
+pub const HTTP_CANCELLED: u8 = 4
+pub const HTTP_TIMEOUT: u8 = 5
+
+pub const CUSTOM_VIEW_STATUS: str = "reference.status"
+pub const CUSTOM_EFFECT_ATTENTION: str = "reference.attention"
+pub const EXAMPLE_URL: str = "https://example.com/"
+
+pub struct State {
+    pub platform: str
+    pub appearance: str
+    pub locale: str
+    pub text_scale: u64
+    pub reduce_motion: bool
+    pub high_contrast: bool
+    pub name: str
+    pub name_rev: u64
+    pub notify: bool
+    pub theme: str
+    pub path: Vec<str>
+    pub rows_first: u64
+    pub rows_visible: u64
+    pub selected_key: str
+    pub dialog: u8
+    pub sync_state: str
+    pub sync_label: str
+    pub form_message: str
+    pub token: str
+    pub token_len: u64
+    pub token_rev: u64
+    pub http_phase: u8
+    pub http_status: u64
+    pub http_bytes: u64
+    pub http_message: str
+    pub http_req: u64
+    pub load_req: u64
+    pub save_req: u64
+    pub token_req: u64
+    pub attention_req: u64
+    pub next_id: u64
+}
+
+pub fn is_screen(key: str) -> bool {
+    key == SCREEN_FORM || key == SCREEN_ROWS || key == SCREEN_NETWORK || key == SCREEN_LAB
+}
+
+pub fn is_theme(key: str) -> bool {
+    key == "system" || key == "light" || key == "dark"
+}
+
+pub fn screen_of(path: Vec<str>) -> str {
+    if path.len() > 0 { path[0].clone() } else { SCREEN_FORM.clone() }
+}
+
+pub fn pad5(n: u64) -> str {
+    let out = "row-"
+    let rem = n % 100000
+    let div = 10000u64
+    for _ in 0..5 {
+        let digit = (rem / div) % 10
+        out.push("${digit}")
+        if div > 1 { div /= 10 }
+    }
+    out
+}
+
+pub fn row_key(i: u64) -> str {
+    pad5(i)
+}
+
+pub fn row_label(i: u64) -> str {
+    let category = "Inbox"
+    let m = i % 4
+    if m == 1 { category = "Drafts".clone() } else if m == 2 { category = "Sent".clone() } else if m == 3 { category = "Archive".clone() }
+    "Row ${pad5(i)[4..]} - ${category}"
+}
+
+pub fn label_for_row_key(key: str) -> str {
+    if key.starts_with("row-") && key.len() > 4 {
+        let digits = key[4..].clone()
+        let parsed = try { let n = std.num.parse_u64(digits)?; n } catch { _ => return key.clone() }
+        row_label(parsed)
+    } else {
+        key.clone()
+    }
+}
+
+pub fn initial_state(host: serum.core.HostInfo) -> State {
+    let path: Vec<str> = []
+    path.push(SCREEN_FORM.clone())
+    State {
+        platform: host.platform.clone()
+        appearance: host.appearance.clone()
+        locale: host.locale.clone()
+        text_scale: host.text_scale
+        reduce_motion: host.reduce_motion
+        high_contrast: host.high_contrast
+        name: "".clone()
+        name_rev: 0
+        notify: false
+        theme: "system".clone()
+        path: path
+        rows_first: 0
+        rows_visible: serum.core.LIST_DEFAULT_VISIBLE
+        selected_key: "".clone()
+        dialog: DIALOG_NONE
+        sync_state: "ok".clone()
+        sync_label: "Ready".clone()
+        form_message: "Fill in the form and press Save. Nothing is sent until you press a button.".clone()
+        token: "".clone()
+        token_len: 0
+        token_rev: 0
+        http_phase: HTTP_IDLE
+        http_status: 0
+        http_bytes: 0
+        http_message: "No request yet.".clone()
+        http_req: 0
+        load_req: 0
+        save_req: 0
+        token_req: 0
+        attention_req: 0
+        next_id: 1
+    }
+}
+
+priv const SNAP_MAGIC: [u8; 6] = b"SRSNAP"
+
+priv fn snapshot_fields(s: State) -> serum.core.Props {
+    let p = serum.core.Props.new()
+    p.add_str("name", s.name)
+    p.add_u64("name_rev", s.name_rev)
+    p.add_bool("notify", s.notify)
+    p.add_str("theme", s.theme)
+    p.add_strs("path", s.path)
+    p.add_u64("rows_first", s.rows_first)
+    p.add_u64("rows_visible", s.rows_visible)
+    p.add_str("selected_key", s.selected_key)
+    p.add_str("sync_state", s.sync_state)
+    p.add_str("sync_label", s.sync_label)
+    p
+}
+
+/// Snapshot schema v2: magic "SRSNAP", u16 schema version, Props payload.
+/// The secret token is never part of a snapshot.
+pub fn snapshot_encode(s: State) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(SNAP_MAGIC)
+    out.push_u16_le(serum.core.SNAPSHOT_SCHEMA_VERSION)
+    serum.core.put_props(mut out, snapshot_fields(s))
+    out
+}
+
+priv fn restore_v1(mut s: State, p: serum.core.Props) -> () fails { serum.core.Fault } {
+    let .Some(name) = p.str_value("name") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(notify) = p.bool_value("notify") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    s.name = name
+    s.notify = notify
+    s.name_rev = 0
+}
+
+priv fn restore_v2(mut s: State, p: serum.core.Props) -> () fails { serum.core.Fault } {
+    let .Some(name) = p.str_value("name") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(name_rev) = p.u64_value("name_rev") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(notify) = p.bool_value("notify") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(theme) = p.str_value("theme") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(path) = p.strs_value("path") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(rows_first) = p.u64_value("rows_first") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(rows_visible) = p.u64_value("rows_visible") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(selected_key) = p.str_value("selected_key") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(sync_state) = p.str_value("sync_state") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    let .Some(sync_label) = p.str_value("sync_label") else { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    if !is_theme(theme) { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    if path.len() == 0 || !is_screen(path[0]) { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    if path.len() > 2 { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    if sync_state != "ok" && sync_state != "busy" && sync_state != "error" { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    s.name = name
+    s.name_rev = name_rev
+    s.notify = notify
+    s.theme = theme
+    s.path = path
+    s.rows_first = rows_first
+    s.rows_visible = rows_visible
+    s.selected_key = selected_key
+    s.sync_state = sync_state
+    s.sync_label = sync_label
+    s.dialog = DIALOG_NONE
+    s.http_phase = HTTP_IDLE
+    s.http_message = "No request yet.".clone()
+}
+
+priv fn restore_into(mut s: State, bytes: [u8]) -> () fails { serum.core.Fault } {
+    if bytes.len() < 8 { fail serum.core.Fault { kind: .BadSnapshot, at: 0 } }
+    for i in 0..6 {
+        if bytes[i] != SNAP_MAGIC[i] { fail serum.core.Fault { kind: .BadSnapshot, at: i } }
+    }
+    let version = bytes[6].to_u16() + (bytes[7].to_u16() << 8)
+    let payload = bytes[8..bytes.len()]
+    let p = serum.core.decode_props(payload)?
+    if version == 1 {
+        restore_v1(mut s, p)?
+    } else if version == 2 {
+        restore_v2(mut s, p)?
+    } else {
+        fail serum.core.Fault { kind: .BadSnapshot, at: 6 }
+    }
+}
+
+/// Restore from a snapshot, or start clean when it is invalid (section 8.5).
+pub fn initial(host: serum.core.HostInfo, saved: Vec<u8>) -> State {
+    let s = initial_state(host)
+    if saved.len() > 0 {
+        let ok = try {
+            restore_into(mut s, saved)?
+            true
+        } catch {
+            _ => false
+        }
+        if !ok { return initial_state(host) }
+    }
+    s
+}
