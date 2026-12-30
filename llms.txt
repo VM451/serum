@@ -1,0 +1,35 @@
+# Serum
+
+> Open-source, MIT-licensed cross-platform native UI framework for the Blood programming language. Write application state, validation, side-effect requests, and UI structure once in Blood, emit an immutable versioned UI tree over a small C ABI, and render real native OS controls on macOS, Windows, iOS, iPadOS, Linux, Android, and WebAssembly with no webview, no JavaScript runtime, and no custom GPU renderer.
+
+Repository: https://github.com/VM451/serum
+License: MIT
+Pinned compiler: Blood 0.0.28
+Full single-file reference: https://github.com/VM451/serum/blob/main/llms-full.txt
+
+Current v0 status: macOS builds and passes 61 Swift tests and 998 portable C++ checks. `SerumReferenceIOS` cross-builds unsigned for `arm64` with Xcode 27.3 and SDK `iphoneos27.3`. Web builds a 185 KB zero-import `serum.wasm` and passes 10/10 Node/conformance tests across all 58 golden frames. Windows (WinUI 3), Linux (GTK 4), and Android (Material 3 `1.14.0`) hosts are source-only pending target toolchains. Gate 0 remains open for Windows execution and live Thai IME.
+
+## Core documentation
+
+- [README](https://github.com/VM451/serum/blob/main/README.md): Overview, framework comparison, supported platforms, quick start, and FAQ
+- [Full AI reference (llms-full.txt)](https://github.com/VM451/serum/blob/main/llms-full.txt): Single-file technical summary with verified stats, ABI contracts, and platform matrix
+- [Agent guide (AGENTS.md)](https://github.com/VM451/serum/blob/main/AGENTS.md): Repository map, build/test commands, and invariants for coding agents
+- [Getting started](https://github.com/VM451/serum/blob/main/docs/getting-started.md): Clean macOS setup, build, run, test, and scaffold commands
+- [Architecture](https://github.com/VM451/serum/blob/main/docs/architecture.md): Layer boundaries, one-way data flow, and invariants
+- [Protocol and C ABI](https://github.com/VM451/serum/blob/main/abi/PROTOCOL.md): Binary wire format v1, snapshots v2, errors, and conformance format
+- [Adapters](https://github.com/VM451/serum/blob/main/docs/adapters.md): Writing a native host adapter, component mapping, effects, and recovery
+- [Reference app](https://github.com/VM451/serum/blob/main/docs/reference-app.md): Shared Blood reference app covering Form, Rows (10,000), Network, and Lab
+- [Verification](https://github.com/VM451/serum/blob/main/docs/verification.md): Executed checks, exact results, and open verification gaps
+- [Performance](https://github.com/VM451/serum/blob/main/docs/perf.md): Budgets N1 to N6 and host-side measurements
+- [Gate 0](https://github.com/VM451/serum/blob/main/docs/gate0.md): macOS, Windows, and expanded platform feasibility status
+- [Security](https://github.com/VM451/serum/blob/main/docs/security.md): Threat model, HTTPS-only effects, trap recovery, and secret redaction
+- [Accessibility and IME](https://github.com/VM451/serum/blob/main/docs/accessibility-ime.md): Accessibility and Thai IME checklist
+- [Decisions](https://github.com/VM451/serum/blob/main/docs/decisions.md): Engineering decisions, naming check, and limitations
+
+## Platform adapters
+
+- [iOS and iPadOS](https://github.com/VM451/serum/blob/main/adapters/ios/README.md): SwiftUI + UIKit (`SerumMobile`) and `SerumReferenceIOS` Xcode project
+- [Windows](https://github.com/VM451/serum/blob/main/docs/windows.md): Portable C++17 adapter (DLL/CMake) and WinUI 3 host source
+- [Linux](https://github.com/VM451/serum/blob/main/adapters/linux/README.md): GTK 4, libsoup 3, and libsecret C++ host source
+- [Android](https://github.com/VM451/serum/blob/main/adapters/android/README.md): Material 3 (`1.14.0`), AppCompat, Core, and JNI bridge source
+- [Web](https://github.com/VM451/serum/blob/main/adapters/web/README.md): Zero-dependency HTML5 + standalone 185 KB `serum.wasm` host

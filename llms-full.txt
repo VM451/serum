@@ -1,0 +1,107 @@
+# Serum: Full Technical Reference (llms-full.txt)
+
+Repository: https://github.com/VM451/serum
+License: MIT
+Pinned toolchain: Blood 0.0.28
+Status: v0 (Gate 0 open)
+
+## One-sentence definition
+
+Serum is an open-source, MIT-licensed cross-platform native UI framework for the
+Blood programming language that emits an immutable, versioned UI tree over a
+small C ABI and renders real native OS controls on macOS, Windows, iOS, iPadOS,
+Linux, Android, and WebAssembly with no webview, no JavaScript runtime, and no
+custom GPU UI renderer.
+
+## Direct answers to common queries
+
+**What is Serum?**
+A cross-platform UI framework for Blood. Application state, validation,
+side-effect requests, and pure `view(state)` logic live in one Blood codebase.
+Thin native host adapters render each platform's own controls and execute
+allowlisted effects.
+
+**How is Serum different from Flutter, React Native, Tauri, and Rust UI?**
+- Flutter draws its own controls on a GPU canvas (Skia/Impeller). Serum renders real OS controls.
+- React Native embeds a JavaScript runtime (Hermes/JSC). Serum compiles core logic natively (or to standalone WASM) with no embedded JS runtime.
+- Tauri renders UI inside a system webview. Serum uses no webview.
+- Common Rust GPU/webview UI frameworks (such as Dioxus, Slint, and egui) do not use a single immutable versioned C ABI UI tree shared across native OS control hosts.
+- Serum adds protocol-level windowed lists above 200 rows, built-in trap recovery with bad-snapshot quarantine, secret redaction by design, and golden-frame conformance across hosts.
+- Trade-off: Serum is v0 with an early ecosystem, whereas React Native, Flutter, and Tauri are mature production ecosystems.
+
+**Is Serum production-ready across all platforms?**
+No. macOS builds and passes automated tests; iOS/iPadOS builds unsigned for `arm64`; Web builds a 185 KB zero-import WASM module and passes Node conformance tests. Windows (WinUI 3), Linux (GTK 4), and Android (Material 3 `1.14.0`) hosts are source-only pending target toolchains. Gate 0 remains open for Windows ABI execution and live Thai IME on desktop.
+
+## Platform matrix and verified status
+
+| Platform | Stack | Location | Verified on macOS build host | Open checks |
+|---|---|---|---|---|
+| macOS (Apple Silicon) | SwiftUI + AppKit (`SerumKit`) | `adapters/macos/` | 61 Swift tests pass; N1 p95 1.221 ms (budget 4 ms), N4 cold start p95 0.27 ms (budget 1000 ms), N5 growth 49,152 B | Live on-screen UI, VoiceOver, Thai IME, Dock reopen, `DTXcode`/`DTSDKName` bundle metadata |
+| Windows (x64) | WinUI 3 + portable C++17 | `adapters/windows/` | 998 portable C++ checks pass on macOS with Clang | Native MSVC DLL + CTest run, WinUI compilation, Narrator, Thai IME |
+| iOS and iPadOS (`arm64`) | SwiftUI + UIKit (`SerumMobile`, Liquid Glass) | `adapters/ios/`, `adapters/macos/Sources/SerumMobile/` | Unsigned `SerumReferenceIOS` build succeeds on Xcode 27.3 (`27C47`), SDK `iphoneos27.3`; `apple_ui_gate.py` passes | Code signing (`DEVELOPMENT_TEAM`), physical-device launch, VoiceOver, Dynamic Type, Thai IME, iPad split view |
+| Linux (GTK 4) | GTK 4 + libsoup 3 + libsecret (C++17) | `adapters/linux/` | Portable C++17 modules and `async_effects.hpp` syntax-checked with Clang | Linux build with GTK 4/libsoup/libsecret/CMake, Wayland/X11, IME, Orca, scroll virtualization |
+| Android (`arm64-v8a`) | Material 3 (`1.14.0`), AppCompat (`1.8.0`), Core (`1.20.0`), JNI (`bridge.cpp`) | `adapters/android/` | `xmllint`, `build-core.sh`, JNI parity (8/8), 21/21 node kinds, 14 WCAG color pairs (>= 6.46:1), `bridge.cpp` syntax check with stub `jni.h` | JDK/Gradle/AGP 9.3.2 build, SDK 37 / NDK `libserum.so` link (16 KB alignment), dynamic color, IME, TalkBack |
+| Web (`wasm32`) | Zero-dependency HTML5 + ES modules + CSS3 + Blood WASM | `adapters/web/` | Built 185 KB zero-import `serum.wasm`; `node --test` passed 10/10 (58 golden frames, 8 scenarios, live WASM trap recovery) | Browser layout (desktop/tablet/mobile), real Thai/CJK IME, screen readers, live HTTPS CORS, server/WebCrypto secret vault |
+
+Note on Android Material 3: `com.google.android.material:material:1.14.0` is the final stable feature release of Views-based MDC-Android (maintenance mode as of May 2026). Future migration to Jetpack Compose Material 3 (`androidx.compose.material3:1.5.0`, Material 3 Expressive) is deferred until an Android SDK/JDK/Gradle build host is available.
+
+## Architecture and protocol invariants
+
+| Area | Details |
+|---|---|
+| One-way data flow | Host owns main thread and event loop, sends encoded `Event`, Blood core runs `update(state, event)` and pure `view(state)`, returns immutable encoded `Frame`, host validates, reconciles, renders native controls, runs allowlisted `Effect`s, and sends terminal `effect_result`. |
+| 21 native node kinds | `root`, `text`, `button`, `textField`, `secureField`, `toggle`, `picker`, `list`, `stack`, `spacer`, `scroll`, `image`, `progress`, `dialog`, `sheet`, `toolbar`, `toolbarItem`, `menu`, `menuItem`, `navigation`, `custom`. |
+| 12 event kinds | `press`, `change`, `submit`, `focus`, `select`, `range`, `dismiss`, `action`, `back`, `lifecycle`, `effectResult`, `debugTrap`. |
+| C ABI exports (`serum_*`) | `serum_protocol_version`, `serum_app_manifest`, `serum_create`, `serum_dispatch`, `serum_snapshot`, `serum_inspect`, `serum_release`, `serum_destroy`. |
+| Native embedding runtime | `blood_thread_enter`, `blood_thread_leave`, `blood_last_trap_code`, `blood_last_trap_msg`. |
+| WASM cdylib exports | Zero imports; `memory`, `__wasm_call_ctors`, `blood_alloc(size, align)`, `blood_free(ptr, size)`, `__blood_last_trap_ptr`, plus the 8 `serum_*` functions. Discard and re-instantiate on any escaping `RuntimeError: unreachable` trap. |
+| Protocol limits | Protocol `1`, snapshot schema `2` (v1 to v2 migration), list threshold `200` rows, max nodes `10,000`, max node depth `64`, max props depth `16`, watchdog `2,000 ms`, effect timeout `1..600,000 ms`. |
+| Security and privacy | Raw style props (`color`, `font`, `background`) rejected; duplicate IDs and multiple modals rejected; `secureField` never carries `text`; `secret.*` `value` props render as `"<redacted>"`; `http.request` is HTTPS-only; Web refuses plaintext `secret.*` storage; zero telemetry. |
+| IME safety | Host owns text field contents during active composition via revision numbers; core only overwrites when advancing `revision` and never clobbers marked/composing text. |
+| Conformance suite | 8 scenarios, 58 golden binary frames, 173 checks (`conformance/scenarios/`, `conformance/golden/`). |
+
+## Quick start commands
+
+macOS (Apple Silicon, Xcode 27, Python 3, Blood 0.0.28):
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+./tools/serum build
+./tools/serum run
+./tools/serum test
+./tools/serum conformance
+```
+
+WebAssembly (Blood 0.0.28, `wasm-ld` or Rust toolchain `wasm-ld`, Node.js):
+
+```sh
+./adapters/web/build-core.sh
+node --test adapters/web/tests/conformance.test.mjs
+```
+
+iOS unsigned cross-build (Xcode 27, Blood 0.0.28):
+
+```sh
+blood build serum.reference.abi --target ios-arm64 --release --emit staticlib \
+  --emit-header adapters/macos/Sources/CSerum/include/serum.h \
+  -o adapters/macos/Vendor/ios/libserum.a
+xcodebuild -project adapters/ios/SerumReference.xcodeproj \
+  -scheme SerumReferenceIOS -destination 'generic/platform=iOS' \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+## Canonical links
+
+- README: https://github.com/VM451/serum/blob/main/README.md
+- Protocol & ABI: https://github.com/VM451/serum/blob/main/abi/PROTOCOL.md
+- Architecture: https://github.com/VM451/serum/blob/main/docs/architecture.md
+- Gate 0: https://github.com/VM451/serum/blob/main/docs/gate0.md
+- Verification: https://github.com/VM451/serum/blob/main/docs/verification.md
+- Security: https://github.com/VM451/serum/blob/main/docs/security.md
+- Performance: https://github.com/VM451/serum/blob/main/docs/perf.md
+- Getting started: https://github.com/VM451/serum/blob/main/docs/getting-started.md
+- Windows guide: https://github.com/VM451/serum/blob/main/docs/windows.md
+- iOS/iPadOS adapter: https://github.com/VM451/serum/blob/main/adapters/ios/README.md
+- Linux adapter: https://github.com/VM451/serum/blob/main/adapters/linux/README.md
+- Android adapter: https://github.com/VM451/serum/blob/main/adapters/android/README.md
+- Web adapter: https://github.com/VM451/serum/blob/main/adapters/web/README.md
