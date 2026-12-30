@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Serum Reference</title>
+    <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header id="app-header" class="serum-header" aria-label="Application toolbar"></header>
+    <div id="app-banner" class="serum-banner-region" aria-live="polite"></div>
+    <div id="app-attention" class="sr-only" aria-live="assertive" aria-atomic="true"></div>
+    <div id="app" class="serum-app" aria-busy="false">
+        <main id="main-content" class="serum-loading">
+            <h1>Serum Reference</h1>
+            <p>Loading Serum WebAssembly core...</p>
+        </main>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+</body>
+</html>
