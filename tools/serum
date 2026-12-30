@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Serum CLI: new, run, build, test, conformance, inspect, perf, verify, doctor.
+
+The CLI pins the Blood toolchain (see PINNED_BLOOD) and drives the Blood
+build, the Swift macOS adapter and the portable C++ adapter tests.
+"""
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+VERSION = "0.1.0"
+PROTOCOL = 1
+PINNED_BLOOD = "0.0.28"
+DEFAULT_APP_NAME = "Serum Reference"
+DEFAULT_BUNDLE_ID = "com.serum.reference"
+
+SCRIPT = Path(__file__).resolve()
+DEFAULT_ROOT = SCRIPT.parent.parent
+
+
+def eprint(*args):
+    print(*args, file=sys.stderr)
+
+
+def find_blood():
+    env = os.environ.get("BLOOD")
+    if env and Path(env).exists():
+        return env
+    local = Path.home() / ".blood" / "bin" / "blood"
+    if local.exists():
+        return str(local)
+    found = shutil.which("blood")
+    if found:
+        return found
+    return None
+
+
+def blood_env():
+    env = os.environ.copy()
+    b = find_blood()
+    if b:
+        bindir = str(Path(b).parent)
+        env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def run(cmd, cwd=None, check=True, capture=False, env=None):
+    display = " ".join(str(c) for c in cmd)
+    print(f"$ {display}" + (f"  (in {cwd})" if cwd else ""), flush=True)
+    result = subprocess.run(
+        [str(c) for c in cmd],
+        cwd=str(cwd) if cwd else None,
+        env=env or blood_env(),
+        text=True,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.STDOUT if capture else None,
+    )
+    if capture and result.stdout:
+        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
+    if check and result.returncode != 0:
+        raise SystemExit(f"command failed with exit code {result.returncode}: {display}")
+    return result
+
+
+def require_blood():
+    b = find_blood()
+    if not b:
+        eprint("error: the Blood compiler was not found.")
+        eprint("Install the pinned toolchain (0.0.28) and put it on PATH, or set BLOOD=/path/to/blood.")
+        raise SystemExit(2)
+    return b
+
+
+def load_context(cwd=None):
+    """Resolve project settings from serum.json in cwd (or the Serum checkout)."""
+    cwd = Path(cwd or os.getcwd()).resolve()
+    cfg_path = cwd / "serum.json"
+    if cfg_path.exists():
+        cfg = json.loads(cfg_path.read_text())
+        root = (cwd / cfg.get("serumRoot", ".")).resolve()
+        return {
+            "dir": cwd,
+            "root": root,
+            "exports_package": cfg.get("exportsPackage", "serum.reference.abi"),
+            "app_package": cfg.get("appPackage", "serum.reference"),
+            "app_name": cfg.get("appName", DEFAULT_APP_NAME),
+            "bundle_id": cfg.get("bundleId", DEFAULT_BUNDLE_ID),
+        }
+    root = DEFAULT_ROOT
+    cfg_path = root / "serum.json"
+    if cfg_path.exists():
+        cfg = json.loads(cfg_path.read_text())
+        return {
+            "dir": root,
+            "root": root,
+            "exports_package": cfg.get("exportsPackage", "serum.reference.abi"),
+            "app_package": cfg.get("appPackage", "serum.reference"),
+            "app_name": cfg.get("appName", DEFAULT_APP_NAME),
+            "bundle_id": cfg.get("bundleId", DEFAULT_BUNDLE_ID),
+        }
+    return {
+        "dir": root,
+        "root": root,
+        "exports_package": "serum.reference.abi",
+        "app_package": "serum.reference",
+        "app_name": DEFAULT_APP_NAME,
+        "bundle_id": DEFAULT_BUNDLE_ID,
+    }
+
+
+def swift_package_dir(ctx):
+    return ctx["root"] / "adapters" / "macos"
+
+
+def build_blood_library(ctx, release=True):
+    require_blood()
+    out_dir = ctx["dir"] / "build" / "macos"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    header = out_dir / "serum.h"
+    lib = out_dir / "libserum.a"
+    cmd = ["blood", "build", ctx["exports_package"], "--emit", "staticlib", "--emit-header", header, "-o", lib]
+    if release:
+        cmd.insert(3, "--release")
+    run(cmd, cwd=ctx["root"])
+    pkg = swift_package_dir(ctx)
+    vendor = pkg / "Vendor"
+    include = pkg / "Sources" / "CSerum" / "include"
+    vendor.mkdir(parents=True, exist_ok=True)
+    include.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(lib, vendor / "libserum.a")
+    shutil.copy2(header, include / "serum.h")
+    print(f"Built {ctx['exports_package']}: libserum.a ({lib.stat().st_size} bytes), header updated.")
+    return lib, header
+
+
+def build_swift(ctx, release=True, package_app=True):
+    pkg = swift_package_dir(ctx)
+    if not pkg.exists():
+        raise SystemExit(f"error: macOS Swift package not found at {pkg}")
+    flags = ["-c", "release"] if release else []
+    run(["swift", "build"] + flags, cwd=pkg)
+    if not package_app:
+        return None
+    bin_result = run(["swift", "build"] + flags + ["--show-bin-path"], cwd=pkg, capture=True)
+    bin_path = None
+    for line in (bin_result.stdout or "").splitlines():
+        candidate = Path(line.strip()) / "SerumReference"
+        if candidate.exists():
+            bin_path = candidate
+            break
+    if bin_path is None:
+        candidate = pkg / ".build" / "release" / "SerumReference"
+        if candidate.exists():
+            bin_path = candidate
+        else:
+            raise SystemExit("error: could not locate the SerumReference executable after swift build")
+    dist = ctx["dir"] / "dist"
+    app = dist / f"{ctx['app_name']}.app"
+    if app.exists():
+        shutil.rmtree(app)
+    contents = app / "Contents"
+    macos = contents / "MacOS"
+    resources = contents / "Resources"
+    macos.mkdir(parents=True)
+    resources.mkdir(parents=True)
+    shutil.copy2(bin_path, macos / "SerumReference")
+    os.chmod(macos / "SerumReference", 0o755)
+    plist = {
+        "CFBundleName": ctx["app_name"],
+        "CFBundleDisplayName": ctx["app_name"],
+        "CFBundleIdentifier": ctx["bundle_id"],
+        "CFBundleExecutable": "SerumReference",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": "1",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "LSMinimumSystemVersion": "14.0",
+        "NSHighResolutionCapable": True,
+        "NSPrincipalClass": "NSApplication",
+        "NSHumanReadableCopyright": "Serum reference app. MIT License.",
+    }
+    with open(contents / "Info.plist", "wb") as f:
+        plistlib.dump(plist, f)
+    if shutil.which("codesign"):
+        run(["codesign", "--force", "--sign", "-", app], check=True)
+    size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file())
+    print(f"Packaged {app} ({size} bytes, ad-hoc signed).")
+    return app
+
+
+def cmd_build(args):
+    ctx = load_context()
+    release = "--debug" not in args
+    build_blood_library(ctx, release=release)
+    app = build_swift(ctx, release=release, package_app=True)
+    if app:
+        print(f"App bundle: {app}")
+    return 0
+
+
+def cmd_run(args):
+    ctx = load_context()
+    build_blood_library(ctx, release=True)
+    pkg = swift_package_dir(ctx)
+    run(["swift", "run", "SerumReference"], cwd=pkg, env=blood_env())
+    return 0
+
+
+def cmd_test(args):
+    ctx = load_context()
+    root = ctx["root"]
+    require_blood()
+    failures = []
+    quick = "--quick" in args
+    steps = [
+        ("blood check workspace", ["blood", "check"], ctx["dir"]),
+        ("blood test workspace", ["blood", "test"], ctx["dir"]),
+    ]
+    for name, cmd, cwd in steps:
+        r = run(cmd, cwd=cwd, check=False)
+        if r.returncode != 0:
+            failures.append(name)
+    if not quick:
+        r = run(["swift", "test"], cwd=root / "adapters" / "macos", check=False)
+        if r.returncode != 0:
+            failures.append("swift tests")
+        if not run_portable_tests(root):
+            failures.append("portable C++ tests")
+    if failures:
+        eprint("FAILED: " + ", ".join(failures))
+        return 1
+    print("serum test: all suites passed")
+    return 0
+
+
+def compile_portable_tests(root):
+    out = root / "build" / "portable"
+    out.mkdir(parents=True, exist_ok=True)
+    exe = out / ("serum_portable_tests.exe" if os.name == "nt" else "serum_portable_tests")
+    win = root / "adapters" / "windows"
+    sources = [
+        win / "src" / "protocol.cpp",
+        win / "src" / "codec.cpp",
+        win / "src" / "session.cpp",
+        win / "src" / "field_sync.cpp",
+        win / "src" / "reconciler.cpp",
+        win / "src" / "effects.cpp",
+        win / "src" / "mini_json.cpp",
+        win / "src" / "conformance.cpp",
+        win / "tests" / "test_main.cpp",
+    ]
+    if os.name == "nt":
+        blood_lib = root / "build" / "windows" / "serum.lib"
+        libs = ["/LIBPATH:" + str(blood_lib.parent), "serum.lib"]
+    else:
+        blood_lib = root / "build" / "macos" / "libserum.a"
+        libs = [str(blood_lib)]
+    compiler = os.environ.get("CXX", "clang++" if shutil.which("clang++") else "g++")
+    cmd = [
+        compiler, "-std=c++17", "-O1",
+        "-I", str(win / "include"), "-I", str(win / "include" / "serum"), "-I", str(win / "src"),
+        *[str(s) for s in sources], *libs,
+        "-o", str(exe),
+    ]
+    if os.name == "nt":
+        cmd = [
+            "cl", "/nologo", "/std:c++17", "/EHsc", "/O2", "/I", str(win / "include"), "/I", str(win / "src"),
+            *[str(s) for s in sources], "/Fe:" + str(exe), *libs,
+        ]
+    r = run(cmd, cwd=root, check=False)
+    if r.returncode != 0:
+        return None
+    return exe
+
+
+def run_portable_tests(root):
+    exe = compile_portable_tests(root)
+    if not exe:
+        eprint("portable C++ tests failed to compile")
+        return False
+    r = run([exe, root], cwd=root, check=False)
+    return r.returncode == 0
+
+
+def cmd_conformance(args):
+    root = load_context()["root"]
+    require_blood()
+    run(["blood", "run", "conformance/gen", "--", "conformance/scenarios", "conformance/golden"], cwd=root)
+    ok = True
+    r = run(["swift", "test", "--filter", "ConformanceTests"], cwd=root / "adapters" / "macos", check=False)
+    if r.returncode != 0:
+        ok = False
+    if not run_portable_tests(root):
+        ok = False
+    print("serum conformance: " + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+def cmd_inspect(args):
+    root = load_context()["root"]
+    screen = next((a for a in args if not a.startswith("-")), "form")
+    run(["swift", "run", "SerumInspect", screen], cwd=root / "adapters" / "macos")
+    return 0
+
+
+def cmd_perf(args):
+    root = load_context()["root"]
+    r = run(["swift", "test", "--filter", "PerfTests"], cwd=root / "adapters" / "macos", check=False)
+    return r.returncode
+
+
+def cmd_doctor(args):
+    print(f"serum {VERSION} (protocol {PROTOCOL}, pinned Blood {PINNED_BLOOD})")
+    blood = find_blood()
+    if blood:
+        r = subprocess.run([blood, "--version"], text=True, capture_output=True, env=blood_env())
+        print(f"blood: {r.stdout.strip()} at {blood}")
+        if PINNED_BLOOD not in r.stdout:
+            print(f"warning: pinned Blood version is {PINNED_BLOOD}; upgrade in a dedicated change and run the full suite.")
+    else:
+        print("blood: NOT FOUND (install the pinned toolchain or set BLOOD)")
+    swift = shutil.which("swift")
+    print(f"swift: {'available' if swift else 'not found'}")
+    cxx = shutil.which("clang++") or shutil.which("g++") or shutil.which("cl")
+    print(f"c++ compiler: {cxx or 'not found'}")
+    print(f"serum root: {DEFAULT_ROOT}")
+    return 0 if blood else 1
+
+
+def copy_tree_with_namespace(src_dir, dst_dir, old_ns, new_ns, extra_repls=()):
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(src_dir.glob("*.blood")):
+        text = path.read_text()
+        text = text.replace(f"namespace {old_ns}\b", f"namespace {new_ns}")
+        if text.startswith(f"///") and f"namespace {old_ns}" in text:
+            text = re.sub(rf"^namespace {re.escape(old_ns)}\b", f"namespace {new_ns}", text, flags=re.M)
+        text = re.sub(rf"^namespace {re.escape(old_ns)}\b", f"namespace {new_ns}", text, flags=re.M)
+        for a, b in extra_repls:
+            text = text.replace(a, b)
+        (dst_dir / path.name).write_text(text)
+
+
+def register_workspace_members(root, members):
+    ws = root / "workspace.blood"
+    text = ws.read_text()
+    already = [m for m in members if f'"{m}"' in text]
+    if already:
+        return
+    marker = text.rindex("]")
+    line_start = text.rfind("\n", 0, marker) + 1
+    indent = text[line_start:marker]
+    insertion = "".join(f'{indent}"{m}",\n' for m in members)
+    text = text[:line_start] + insertion + text[line_start:]
+    ws.write_text(text)
+
+
+def cmd_new(args):
+    if not args:
+        eprint("usage: serum new <name|directory>")
+        return 2
+    root = DEFAULT_ROOT
+    raw_arg = args[0]
+    if "/" not in raw_arg and "\\" not in raw_arg and not raw_arg.startswith("."):
+        target = (root / "apps" / raw_arg).resolve()
+    else:
+        target = Path(raw_arg).expanduser().resolve()
+    try:
+        rel = target.relative_to(root)
+    except ValueError:
+        eprint(f"error: {target} is outside the Serum checkout ({root}).")
+        eprint("Apps scaffolded by `serum new` are workspace members under apps/<name>.")
+        return 1
+    if str(rel) in (".", ""):
+        eprint("error: choose a directory inside the Serum checkout, not its root")
+        return 1
+    if target.exists() and any(target.iterdir()):
+        eprint(f"error: {target} already exists and is not empty")
+        return 1
+    rel_posix = rel.as_posix()
+    raw_name = re.sub(r"[^A-Za-z0-9_]", "_", target.name)
+    if not raw_name or raw_name[0].isdigit():
+        raw_name = "app_" + raw_name
+    pkg = raw_name.lower()
+    app_name = target.name.replace("-", " ").replace("_", " ").title() or "Serum App"
+    target.mkdir(parents=True, exist_ok=True)
+
+    # app package
+    app_dir = target / "app"
+    copy_tree_with_namespace(root / "examples" / "reference" / "src", app_dir / "src", "serum.reference", pkg)
+    (app_dir / "package.blood").write_text(
+        f'''Package {{
+    name: "{pkg}"
+    version: "0.1.0"
+    src: "src"
+    deps: [
+        Dep {{ name: "serum.core" }},
+    ]
+}}
+'''
+    )
+    # exports package
+    abi_dir = target / "abi"
+    exports_ns = f"{pkg}.abi"
+    copy_tree_with_namespace(
+        root / "abi" / "reference_exports" / "src",
+        abi_dir / "src",
+        "serum.reference.abi",
+        exports_ns,
+        extra_repls=[
+            ("serum.reference.State", f"{pkg}.State"),
+            ("serum.reference.ops()", f"{pkg}.ops()"),
+            ('"Serum Reference"', json.dumps(app_name)),
+        ],
+    )
+    (abi_dir / "package.blood").write_text(
+        f'''Package {{
+    name: "{pkg}.abi"
+    version: "0.1.0"
+    src: "src"
+    deps: [
+        Dep {{ name: "serum.core" }},
+        Dep {{ name: "serum.abi" }},
+        Dep {{ name: "{pkg}" }},
+    ]
+    ffi: Ffi {{ symbols: ["serum_*", "malloc", "free"] }}
+}}
+'''
+    )
+    register_workspace_members(root, [f"{rel_posix}/app", f"{rel_posix}/abi"])
+    config = {
+        "name": pkg,
+        "appName": app_name,
+        "bundleId": f"com.example.{pkg.replace('_', '-')}",
+        "appPackage": pkg,
+        "exportsPackage": f"{pkg}.abi",
+        "serumRoot": os.path.relpath(str(root), str(target)),
+    }
+    (target / "serum.json").write_text(json.dumps(config, indent=2) + "\n")
+    (target / ".gitignore").write_text("build/\ndist/\n")
+    print(f"Created {app_name} in {target} (workspace members added to workspace.blood)")
+    r = run(["blood", "check", pkg, f"{pkg}.abi"], cwd=root, check=False)
+    if r.returncode != 0:
+        eprint("warning: the generated project did not pass `blood check`; see output above")
+    print("\nNext steps:")
+    print(f"  cd {target}")
+    print("  serum build     # builds Blood staticlib, Swift shell and .app bundle")
+    print("  serum run       # runs the app")
+    print("  serum test      # checks and tests")
+    return 0
+
+
+def cmd_verify(args):
+    root = load_context()["root"]
+    require_blood()
+    ok = True
+    print("== type-error negative test (F1) ==")
+    r = run(["bash", str(root / "conformance" / "type_error.sh")], cwd=root, check=False)
+    if r.returncode != 0:
+        ok = False
+    print("== decoder fuzz ==")
+    r = run(["python3", str(root / "conformance" / "fuzz_decode.py")], cwd=root, check=False)
+    if r.returncode != 0:
+        ok = False
+    print("== blood check ==")
+    r = run(["blood", "check"], cwd=root, check=False)
+    if r.returncode != 0:
+        ok = False
+    print("serum verify: " + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
+HELP = """serum - native UI framework for Blood (v{version}, protocol {protocol})
+
+Usage: serum <command> [options]
+
+Commands:
+  new <dir>        Create a starter project (Blood app + ABI exports + Swift shell)
+  build [--debug]  Build the Blood staticlib, the Swift app and a macOS .app bundle
+  run              Build the core library and run the macOS reference app
+  test [--quick]   Run Blood checks/tests, Swift tests and portable C++ adapter tests
+  conformance      Regenerate golden frames and run Swift + C++ conformance suites
+  inspect [screen] Print the JSON screen tree (F9 debug inspector)
+  perf             Run the N1/N4/N5 performance tests
+  verify           Run the type-error negative test, decoder fuzz and blood check
+  doctor           Show toolchain versions and paths
+  version          Print the Serum version and pinned Blood version
+"""
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
+        print(HELP.format(version=VERSION, protocol=PROTOCOL))
+        return 0
+    cmd = argv[1]
+    args = argv[2:]
+    if cmd in ("version", "--version", "-V"):
+        print(f"serum {VERSION} protocol {PROTOCOL} blood {PINNED_BLOOD}")
+        return 0
+    handlers = {
+        "new": cmd_new,
+        "build": cmd_build,
+        "run": cmd_run,
+        "test": cmd_test,
+        "conformance": cmd_conformance,
+        "inspect": cmd_inspect,
+        "perf": cmd_perf,
+        "verify": cmd_verify,
+        "doctor": cmd_doctor,
+    }
+    handler = handlers.get(cmd)
+    if not handler:
+        eprint(f"error: unknown command '{cmd}' (try: serum --help)")
+        return 2
+    return handler(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except KeyboardInterrupt:
+        sys.exit(130)
