@@ -7,15 +7,16 @@ once in Blood. The core emits an immutable, versioned UI tree over a small C
 ABI. Thin hosts render that tree with native controls: SwiftUI and AppKit on
 macOS, and WinUI 3 on Windows.
 
-> **v0 status:** The macOS host builds and its tests pass. The Windows WinUI 3
-> host is source only and has **not** been compiled or run. See [Status](#status)
-> and `docs/verification.md`.
+> **v0 status:** The macOS host builds and its automated tests pass. The
+> Windows WinUI 3 host awaits its first native build. Gate 0 remains open for
+> Windows ABI execution and live Thai input on both platforms. See [Gate 0](docs/gate0.md).
 
 ## Quick start
 
-Requirements: macOS 14+ with Xcode 15 / Swift 5.9+, Python 3, and Blood
-**0.0.28** (`~/.blood/bin/blood`, or set `BLOOD`). Windows setup is covered in
-`docs/windows.md`.
+Use an Apple Silicon Mac with Xcode 27, Python 3, and Blood **0.0.28**
+(`~/.blood/bin/blood`, or set `BLOOD`). Blood's macOS deployment floor is
+macOS 15, and current native validation targets macOS 27.
+[Windows setup](docs/windows.md)
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"   # Blood 0.0.28
@@ -43,9 +44,9 @@ listed in `docs/getting-started.md`.
 |---|---|
 | Blood core, ABI exports, reference app logic, conformance generator | Implemented and tested with pinned Blood 0.0.28. |
 | macOS host (SwiftUI + AppKit controls, SwiftPM package) | Builds and all Swift tests pass. Release `.app` bundle is produced and ad-hoc signed. On-screen visual, VoiceOver, and IME passes were **not** run. |
-| Portable C++17 adapter (Windows protocol layer) | Built and tested on macOS with clang++ against the Blood static library (997 checks). Not yet compiled with MSVC. |
+| Portable C++17 adapter (Windows protocol layer) | 998 checks passed on macOS with Clang and the Blood static library. MSVC execution is pending. |
 | WinUI 3 host (`adapters/windows/winui/`) | Source written; **not compiled or run** on Windows. |
-| Gate 0 (toolchain feasibility spike) | Passed on macOS (Blood 0.0.28 static lib + C ABI called from Swift; see `docs/gate0.md`). |
+| Gate 0 (toolchain and native input) | macOS ABI evidence recorded. Windows DLL execution and live Thai IME on both platforms are open. |
 | Gate 1 (3-way comparison with SwiftUI / SwiftCrossUI) | Plain SwiftUI baseline measured; **SwiftCrossUI comparison was not run** (see `docs/gate1.md`). |
 | Performance budgets N1–N6 | N1, N4, N5 measured host-side; N2, N3 (on-screen), N6 (Windows) not measured. See `docs/perf.md`. |
 
@@ -53,6 +54,23 @@ listed in `docs/getting-started.md`.
 navigation, and real IME input were not checked by hand. Windows builds,
 Windows accessibility, Windows performance, and N6 size sign-off are still
 open. `docs/verification.md` lists every check and gap.
+
+## Platform coverage
+
+| Platform | Adapter and status |
+|---|---|
+| macOS (Apple Silicon) | SwiftUI and AppKit adapter implemented. Automated tests pass; live verification remains open. |
+| Windows (x64) | WinUI 3 source with a separate MSVC DLL test job ready for its first run. |
+| iOS and iPadOS | `SerumMobile` SwiftUI/UIKit host and `SerumReferenceIOS` Xcode project implemented (`adapters/ios/`). Unsigned `arm64` cross-build passes with Xcode 27.3 and SDK `iphoneos27.3`; physical-device signing and QA remain open. |
+| Linux (x64 and arm64) | GTK 4 C++ host with libsoup 3 and libsecret implemented (`adapters/linux/`). Portable C++17 syntax checked on macOS; Linux build and runtime QA remain open. |
+| Android (arm64) | Framework-view Java host and JNI C++ bridge implemented (`adapters/android/`). `bridge.cpp` syntax-checked on macOS with a stub `jni.h`; SDK/NDK/Gradle build and device QA remain open. |
+| Web | Planned HTML control adapter with a WASM bridge. Browser input, accessibility and effect parity need a separate gate. |
+| Additional targets | Mac Catalyst, tvOS, visionOS, watchOS, Intel Macs and Windows on Arm need individual feasibility checks and supported control mapping. |
+
+The platform checks reuse the same Blood reference app and golden frames.
+The iOS/iPadOS, Linux, and Android adapters were added ahead of Gate 0 closure
+at the owner's request; Gate 0 itself remains open.
+[Blood 0.0.28 compiler targets](https://github.com/anomalyco/blood/blob/v0.0.28/docs/targets.md)
 
 ## What you get
 
@@ -76,7 +94,7 @@ open. `docs/verification.md` lists every check and gap.
 
 | | <img src="assets/logos/serum.svg" height="32" alt="Serum logo"><br>**Serum** | <img src="assets/logos/react-native.svg" height="32" alt="React Native logo"><br>**React Native** | <img src="assets/logos/flutter.svg" height="32" alt="Flutter logo"><br>**Flutter** | <img src="assets/logos/rust.svg" height="32" alt="Rust logo"><br>**Rust UI*** | <img src="assets/logos/tauri.svg" height="32" alt="Tauri logo"><br>**Tauri** |
 |---|:---:|:---:|:---:|:---:|:---:|
-| macOS and Windows from one codebase | ✅ | ✅ | ✅ | ✅ | ✅ |
+| macOS and Windows from one codebase | Windows pending | ✅ | ✅ | ✅ | ✅ |
 | Native OS controls | ✅ | ✅ | ❌ | ❌ | ❌ |
 | No webview or custom UI renderer | ✅ | ✅ | ❌ | ❌ | ❌ |
 | App state and UI logic in one language | ✅ Blood | ✅ JS/TS | ✅ Dart | ✅ Rust | ❌ Rust + web UI |

@@ -1,7 +1,10 @@
 # Getting started
 
-This guide takes a clean macOS machine to a running Serum app. Windows steps
-are in `docs/windows.md` (the WinUI host is not yet verified on Windows).
+This guide takes a clean macOS machine to a running Serum app. Other platform
+hosts are documented in `docs/windows.md` (WinUI 3, not yet verified on
+Windows), `adapters/ios/README.md` (unsigned arm64 cross-build verified),
+`adapters/linux/README.md` (source only), and `adapters/android/README.md`
+(source only).
 
 ## 1. Install the pinned toolchain
 
@@ -17,8 +20,8 @@ The `serum` CLI looks for Blood in `$BLOOD`, `~/.blood/bin/blood`, then `PATH`.
 
 You also need:
 
-- macOS 14 or newer with Xcode Command Line Tools (`xcode-select --install`)
-  providing `swift`, `clang++` and `codesign`
+- Apple Silicon and Xcode 27 with the macOS 27 SDK for the current build and
+  validation workflow. Blood's arm64 library has a macOS 15 deployment floor.
 - Python 3 for the CLI (`/usr/bin/python3` is enough)
 
 Check everything at once:
@@ -86,7 +89,7 @@ blood run conformance/gen -- conformance/scenarios conformance/golden
 (cd adapters/macos && swift test --filter PerfTests)
 ```
 
-Portable C++ adapter tests (macOS or Windows):
+Portable C++ adapter tests on macOS:
 
 ```sh
 clang++ -std=c++17 -O1 \
@@ -100,8 +103,7 @@ clang++ -std=c++17 -O1 \
 ./build/portable/serum_portable_tests .
 ```
 
-On Windows use `cmake -S adapters/windows -B build/windows-cmake` as described
-in `adapters/windows/README.md`.
+On Windows, use the [Blood DLL and CMake workflow](windows.md#build-and-test-the-c-abi-on-windows).
 
 ## 5. Create a new app
 
@@ -143,8 +145,8 @@ Secret field text is never present.
 
 - **`blood` not found**: install 0.0.28 and export `PATH="$HOME/.blood/bin:$PATH"`.
 - **Linker warning about macOS 15 vs 14**: the Blood toolchain emits objects
-  with deployment target 15.0 while `Package.swift` targets macOS 14. It is a
-  warning; the build succeeds.
+  with deployment target 15.0 while `Package.swift` declares macOS 14.
+  Treat macOS 15 as the runtime floor.
 - **`serum new` says "outside the Serum checkout"**: scaffolded apps live
   under `apps/<name>` in this workspace so Blood can resolve workspace members.
 - **App bundle is not notarized**: the bundle is ad-hoc signed for local use
