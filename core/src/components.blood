@@ -1,0 +1,332 @@
+/// Typed component builders (F1). Each component accepts only its own event
+/// token type, so passing a toggle event to a button fails `blood check`.
+/// Styling uses semantic tokens only (role, emphasis, text style, spacing step).
+namespace serum.core
+
+@derive(Copy, Eq, Show)
+pub enum TextStyle {
+    Title
+    Subtitle
+    Headline
+    Body
+    Caption
+    Mono
+}
+
+pub fn TextStyle.name(s: TextStyle) -> str {
+    match s {
+        .Title => "title"
+        .Subtitle => "subtitle"
+        .Headline => "headline"
+        .Body => "body"
+        .Caption => "caption"
+        .Mono => "mono"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ButtonRole {
+    Normal
+    Primary
+    Destructive
+}
+
+pub fn ButtonRole.name(r: ButtonRole) -> str {
+    match r {
+        .Normal => "normal"
+        .Primary => "primary"
+        .Destructive => "destructive"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Emphasis {
+    Normal
+    Quiet
+}
+
+pub fn Emphasis.name(e: Emphasis) -> str {
+    match e {
+        .Normal => "normal"
+        .Quiet => "quiet"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Direction {
+    Vertical
+    Horizontal
+}
+
+pub fn Direction.name(d: Direction) -> str {
+    match d {
+        .Vertical => "vertical"
+        .Horizontal => "horizontal"
+    }
+}
+
+// --- typed event tokens -----------------------------------------------------
+
+pub struct Press { pub node: str }
+pub struct TextInput { pub node: str }
+pub struct BoolChange { pub node: str }
+pub struct KeySelect { pub node: str }
+pub struct ListInput { pub node: str }
+pub struct ModalInput { pub node: str }
+pub struct SheetInput { pub node: str }
+pub struct NavInput { pub node: str }
+
+pub fn on_press(node: str) -> Press { Press { node: node.clone() } }
+pub fn on_text_field(node: str) -> TextInput { TextInput { node: node.clone() } }
+pub fn on_secure_field(node: str) -> TextInput { TextInput { node: node.clone() } }
+pub fn on_toggle(node: str) -> BoolChange { BoolChange { node: node.clone() } }
+pub fn on_picker(node: str) -> KeySelect { KeySelect { node: node.clone() } }
+pub fn on_list(node: str) -> ListInput { ListInput { node: node.clone() } }
+pub fn on_dialog(node: str) -> ModalInput { ModalInput { node: node.clone() } }
+pub fn on_sheet(node: str) -> SheetInput { SheetInput { node: node.clone() } }
+pub fn on_navigation(node: str) -> NavInput { NavInput { node: node.clone() } }
+
+pub struct Choice {
+    pub key: str
+    pub label: str
+}
+
+pub struct ListRow {
+    pub key: str
+    pub label: str
+}
+
+pub struct DialogAction {
+    pub key: str
+    pub label: str
+    pub role: ButtonRole
+}
+
+priv fn choice_rows(choices: Vec<Choice>) -> Vec<Props> {
+    let rows: Vec<Props> = []
+    for i in 0..choices.len() {
+        let r = Props.new()
+        r.add_str("key", choices[i].key)
+        r.add_str("label", choices[i].label)
+        rows.push(r)
+    }
+    rows
+}
+
+priv fn list_rows(rows: Vec<ListRow>) -> Vec<Props> {
+    let out: Vec<Props> = []
+    for i in 0..rows.len() {
+        let r = Props.new()
+        r.add_str("key", rows[i].key)
+        r.add_str("label", rows[i].label)
+        out.push(r)
+    }
+    out
+}
+
+priv fn action_rows(actions: Vec<DialogAction>) -> Vec<Props> {
+    let out: Vec<Props> = []
+    for i in 0..actions.len() {
+        let r = Props.new()
+        r.add_str("key", actions[i].key)
+        r.add_str("label", actions[i].label)
+        r.add_str("role", ButtonRole.name(actions[i].role))
+        out.push(r)
+    }
+    out
+}
+
+priv fn one_event(kind: EventKind) -> Vec<EventKind> {
+    let evs: Vec<EventKind> = []
+    evs.push(kind)
+    evs
+}
+
+priv fn two_events(a: EventKind, b: EventKind) -> Vec<EventKind> {
+    let evs: Vec<EventKind> = []
+    evs.push(a)
+    evs.push(b)
+    evs
+}
+
+priv fn three_events(a: EventKind, b: EventKind, c: EventKind) -> Vec<EventKind> {
+    let evs: Vec<EventKind> = []
+    evs.push(a)
+    evs.push(b)
+    evs.push(c)
+    evs
+}
+
+pub fn root(title: str, appearance: str, locale: str, move children: Vec<Node>) -> Node {
+    let p = Props.new()
+    p.add_str("title", title)
+    p.add_str("appearance", appearance)
+    p.add_str("locale", locale)
+    Node { id: "root".clone(), kind: .Root, props: p, children: move children, events: [] }
+}
+
+pub fn text(id: str, text: str, style: TextStyle) -> Node {
+    let p = Props.new()
+    p.add_str("text", text)
+    p.add_str("style", TextStyle.name(style))
+    Node { id: id.clone(), kind: .Text, props: p, children: [], events: [] }
+}
+
+pub fn button(on: Press, label: str, role: ButtonRole, emphasis: Emphasis) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_str("role", ButtonRole.name(role))
+    p.add_str("emphasis", Emphasis.name(emphasis))
+    Node { id: on.node.clone(), kind: .Button, props: p, children: [], events: one_event(.Press) }
+}
+
+pub fn button_shortcut(on: Press, label: str, shortcut: str, role: ButtonRole, emphasis: Emphasis) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_str("role", ButtonRole.name(role))
+    p.add_str("emphasis", Emphasis.name(emphasis))
+    if shortcut.len() > 0 { p.add_str("shortcut", shortcut) }
+    Node { id: on.node.clone(), kind: .Button, props: p, children: [], events: one_event(.Press) }
+}
+
+pub fn text_field(on: TextInput, label: str, text: str, revision: u64, placeholder: str) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_str("text", text)
+    p.add_u64("revision", revision)
+    if placeholder.len() > 0 { p.add_str("placeholder", placeholder) }
+    let evs = three_events(.Change, .Submit, .Focus)
+    Node { id: on.node.clone(), kind: .TextField, props: p, children: [], events: move evs }
+}
+
+pub fn secure_field(on: TextInput, label: str, revision: u64) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_u64("revision", revision)
+    let evs = two_events(.Change, .Submit)
+    Node { id: on.node.clone(), kind: .SecureField, props: p, children: [], events: move evs }
+}
+
+pub fn toggle(on: BoolChange, label: str, checked: bool) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_bool("checked", checked)
+    Node { id: on.node.clone(), kind: .Toggle, props: p, children: [], events: one_event(.Change) }
+}
+
+pub fn picker(on: KeySelect, label: str, options: Vec<Choice>, selected: str) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_table("options", choice_rows(options))
+    p.add_str("selected", selected)
+    Node { id: on.node.clone(), kind: .Picker, props: p, children: [], events: one_event(.Select) }
+}
+
+pub fn list(on: ListInput, label: str, count: u64, first: u64, rows: Vec<ListRow>, selected: str) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_u64("count", count)
+    p.add_u64("first", first)
+    p.add_table("rows", list_rows(rows))
+    p.add_str("selected", selected)
+    let evs = two_events(.Select, .Range)
+    Node { id: on.node.clone(), kind: .List, props: p, children: [], events: move evs }
+}
+
+pub fn stack(id: str, direction: Direction, spacing: u64, move children: Vec<Node>) -> Node {
+    let p = Props.new()
+    p.add_str("direction", Direction.name(direction))
+    p.add_u64("spacing", spacing)
+    Node { id: id.clone(), kind: .Stack, props: p, children: move children, events: [] }
+}
+
+pub fn spacer(id: str) -> Node {
+    Node { id: id.clone(), kind: .Spacer, props: Props.new(), children: [], events: [] }
+}
+
+pub fn scroll(id: str, move child: Node) -> Node {
+    let p = Props.new()
+    p.add_str("axis", "vertical")
+    let kids: Vec<Node> = []
+    kids.push(move child)
+    Node { id: id.clone(), kind: .Scroll, props: p, children: move kids, events: [] }
+}
+
+pub fn image(id: str, asset: str, alt: str) -> Node {
+    let p = Props.new()
+    p.add_str("asset", asset)
+    p.add_str("alt", alt)
+    Node { id: id.clone(), kind: .Image, props: p, children: [], events: [] }
+}
+
+pub fn progress(id: str, label: str, value: u64) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_u64("value", value)
+    Node { id: id.clone(), kind: .Progress, props: p, children: [], events: [] }
+}
+
+pub fn progress_indeterminate(id: str, label: str) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    p.add_bool("indeterminate", true)
+    Node { id: id.clone(), kind: .Progress, props: p, children: [], events: [] }
+}
+
+pub fn dialog(on: ModalInput, title: str, message: str, actions: Vec<DialogAction>) -> Node {
+    let p = Props.new()
+    p.add_str("title", title)
+    p.add_str("message", message)
+    p.add_table("actions", action_rows(actions))
+    p.add_str("kind", "confirm")
+    let evs = two_events(.Dismiss, .Action)
+    Node { id: on.node.clone(), kind: .Dialog, props: p, children: [], events: move evs }
+}
+
+pub fn sheet(on: SheetInput, title: str, move children: Vec<Node>) -> Node {
+    let p = Props.new()
+    p.add_str("title", title)
+    Node { id: on.node.clone(), kind: .Sheet, props: p, children: move children, events: one_event(.Dismiss) }
+}
+
+pub fn toolbar_item(on: Press, label: str, shortcut: str) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    if shortcut.len() > 0 { p.add_str("shortcut", shortcut) }
+    Node { id: on.node.clone(), kind: .ToolbarItem, props: p, children: [], events: one_event(.Press) }
+}
+
+pub fn toolbar(id: str, move items: Vec<Node>) -> Node {
+    Node { id: id.clone(), kind: .Toolbar, props: Props.new(), children: move items, events: [] }
+}
+
+pub fn menu_item(on: Press, label: str, shortcut: str) -> Node {
+    let p = Props.new()
+    p.add_str("label", label)
+    if shortcut.len() > 0 { p.add_str("shortcut", shortcut) }
+    Node { id: on.node.clone(), kind: .MenuItem, props: p, children: [], events: one_event(.Press) }
+}
+
+pub fn menu(id: str, move items: Vec<Node>) -> Node {
+    Node { id: id.clone(), kind: .Menu, props: Props.new(), children: move items, events: [] }
+}
+
+pub fn navigation(on: NavInput, items: Vec<Choice>, move path: Vec<str>, move child: Node) -> Node {
+    let p = Props.new()
+    p.add_table("items", choice_rows(items))
+    p.add_strs("path", path)
+    let kids: Vec<Node> = []
+    kids.push(move child)
+    let evs = two_events(.Back, .Select)
+    Node { id: on.node.clone(), kind: .Navigation, props: p, children: move kids, events: move evs }
+}
+
+pub fn custom(id: str, name: str, label: str, extra: Props) -> Node {
+    let p = Props.new()
+    p.add_str("name", name)
+    p.add_str("label", label)
+    for i in 0..extra.entries.len() {
+        p.entries.push(extra.entries[i].clone())
+    }
+    Node { id: id.clone(), kind: .Custom, props: p, children: [], events: [] }
+}
