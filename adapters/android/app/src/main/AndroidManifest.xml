@@ -3,7 +3,7 @@
     <application
         android:allowBackup="false"
         android:label="Serum Reference"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:theme="@style/Theme.Serum"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
