@@ -1,0 +1,157 @@
+/// Reference application view: pure state -> native component tree.
+namespace serum.reference
+
+priv fn theme_choices() -> Vec<serum.core.Choice> {
+    let items: Vec<serum.core.Choice> = []
+    items.push(serum.core.Choice { key: "system".clone(), label: "Follow system".clone() })
+    items.push(serum.core.Choice { key: "light".clone(), label: "Light".clone() })
+    items.push(serum.core.Choice { key: "dark".clone(), label: "Dark".clone() })
+    items
+}
+
+priv fn build_form(s: State) -> serum.core.Node {
+    let kids: Vec<serum.core.Node> = []
+    kids.push(serum.core.text("form.heading", "Profile", .Title))
+
+    let status_extra = serum.core.Props.new()
+    status_extra.add_str("state", s.sync_state)
+    status_extra.add_str("detail", s.sync_label)
+    let status_row: Vec<serum.core.Node> = []
+    status_row.push(serum.core.custom("form.status", CUSTOM_VIEW_STATUS, "Sync status", status_extra))
+    status_row.push(serum.core.text("form.sync_label", s.sync_label, .Caption))
+    kids.push(serum.core.stack("form.status_row", .Horizontal, 2, move status_row))
+
+    kids.push(serum.core.text_field(serum.core.on_text_field("f.name"), "Name", s.name.clone(), s.name_rev, "Your name"))
+    kids.push(serum.core.toggle(serum.core.on_toggle("f.notify"), "Email notifications", s.notify))
+    kids.push(serum.core.picker(serum.core.on_picker("f.theme"), "Theme preference", theme_choices(), s.theme.clone()))
+    kids.push(serum.core.secure_field(serum.core.on_secure_field("f.token"), "API token", s.token_rev))
+
+    let actions: Vec<serum.core.Node> = []
+    actions.push(serum.core.button(serum.core.on_press("b.save"), "Save", .Primary, .Normal))
+    actions.push(serum.core.button(serum.core.on_press("b.load"), "Load saved", .Normal, .Normal))
+    actions.push(serum.core.button(serum.core.on_press("b.clear"), "Clear", .Normal, .Quiet))
+    actions.push(serum.core.button(serum.core.on_press("b.delete"), "Delete draft", .Destructive, .Normal))
+    kids.push(serum.core.stack("form.actions", .Horizontal, 2, move actions))
+
+    kids.push(serum.core.text("form.message", s.form_message, .Body))
+    if s.token_len > 0 {
+        kids.push(serum.core.text("form.token_note", "Token ready (${s.token_len} characters). It is cleared after save.", .Caption))
+    }
+    serum.core.stack("screen.form", .Vertical, 3, move kids)
+}
+
+priv fn build_rows(s: State) -> serum.core.Node {
+    let kids: Vec<serum.core.Node> = []
+    kids.push(serum.core.text("rows.heading", "10,000 rows", .Title))
+    kids.push(serum.core.text("rows.hint", "Scrolling stays in the host. The core sends only a stable-key window with overscan.", .Caption))
+
+    let selected_text = if s.selected_key.len() > 0 { "Selected: ${label_for_row_key(s.selected_key)}" } else { "No row selected.".clone() }
+    kids.push(serum.core.text("rows.selected", selected_text, .Body))
+
+    let win = serum.core.list_window_for(ROW_COUNT, s.rows_first, s.rows_visible)
+    let rows: Vec<serum.core.ListRow> = []
+    for i in 0..win.len {
+        let idx = win.start + i
+        rows.push(serum.core.ListRow { key: row_key(idx), label: row_label(idx) })
+    }
+    kids.push(serum.core.list(serum.core.on_list("rows.list"), "Rows", ROW_COUNT, win.start, rows, s.selected_key.clone()))
+    serum.core.stack("screen.rows", .Vertical, 3, move kids)
+}
+
+priv fn build_row_detail(s: State, key: str) -> serum.core.Node {
+    let kids: Vec<serum.core.Node> = []
+    kids.push(serum.core.text("row.detail.heading", "Row detail", .Title))
+    kids.push(serum.core.text("row.detail.key", key.clone(), .Caption))
+    kids.push(serum.core.text("row.detail.label", label_for_row_key(key), .Headline))
+    let _ = s
+    let actions: Vec<serum.core.Node> = []
+    actions.push(serum.core.button(serum.core.on_press("rows.back"), "Back to rows", .Primary, .Normal))
+    kids.push(serum.core.stack("row.detail.actions", .Horizontal, 2, move actions))
+    serum.core.stack("screen.row_detail", .Vertical, 3, move kids)
+}
+
+priv fn build_network(s: State) -> serum.core.Node {
+    let kids: Vec<serum.core.Node> = []
+    kids.push(serum.core.text("net.heading", "Network", .Title))
+    kids.push(serum.core.text("net.note", "HTTPS runs in the platform network stack. The core only asks for http.request.", .Caption))
+    if s.http_phase == HTTP_LOADING {
+        kids.push(serum.core.progress_indeterminate("net.progress", "Network request in progress"))
+    } else if s.http_phase == HTTP_SUCCESS {
+        kids.push(serum.core.progress("net.progress", "Request complete", 100))
+    }
+    let label = if s.http_phase == HTTP_FAILURE || s.http_phase == HTTP_TIMEOUT || s.http_phase == HTTP_CANCELLED { "Retry fetch" } else { "Fetch example.com" }
+    let actions: Vec<serum.core.Node> = []
+    actions.push(serum.core.button(serum.core.on_press("net.fetch"), label, .Primary, .Normal))
+    kids.push(serum.core.stack("net.actions", .Horizontal, 2, move actions))
+    kids.push(serum.core.text("net.result", s.http_message, .Body))
+    serum.core.stack("screen.network", .Vertical, 3, move kids)
+}
+
+priv fn build_lab() -> serum.core.Node {
+    let kids: Vec<serum.core.Node> = []
+    kids.push(serum.core.text("lab.heading", "Layout Lab", .Title))
+    kids.push(serum.core.text("lab.hint", "A 200+ node screen for the N1 dispatch and encode budget.", .Caption))
+    for g in 0..19 {
+        let items: Vec<serum.core.Node> = []
+        for i in 0..10 {
+            items.push(serum.core.text("lab.item.${g}.${i}", "Item ${g}.${i} - semantic style, no raw paint", .Body))
+        }
+        kids.push(serum.core.stack("lab.group.${g}", .Vertical, 1, move items))
+    }
+    serum.core.stack("screen.lab", .Vertical, 3, move kids)
+}
+
+priv fn build_dialog(s: State) -> serum.core.Node {
+    let actions: Vec<serum.core.DialogAction> = []
+    if s.dialog == DIALOG_DELETE {
+        actions.push(serum.core.DialogAction { key: "cancel".clone(), label: "Cancel".clone(), role: .Normal })
+        actions.push(serum.core.DialogAction { key: "delete".clone(), label: "Delete".clone(), role: .Destructive })
+        return serum.core.dialog(serum.core.on_dialog("dialog"), "Delete draft?", "This clears the name, notification setting, and API token. It cannot be undone.", actions)
+    }
+    actions.push(serum.core.DialogAction { key: "ok".clone(), label: "OK".clone(), role: .Primary })
+    serum.core.dialog(serum.core.on_dialog("dialog"), "About Serum", "Serum reference app. One Blood codebase, native controls on macOS and Windows.", actions)
+}
+
+priv fn build_detail(s: State) -> serum.core.Node {
+    let screen = screen_of(s.path)
+    if screen == SCREEN_ROWS {
+        if s.path.len() >= 2 {
+            return build_row_detail(s, s.path[1])
+        }
+        return build_rows(s)
+    }
+    if screen == SCREEN_NETWORK { return build_network(s) }
+    if screen == SCREEN_LAB { return build_lab() }
+    build_form(s)
+}
+
+pub fn view(s: State) -> serum.core.Node {
+    let detail = build_detail(s)
+
+    let items: Vec<serum.core.Choice> = []
+    items.push(serum.core.Choice { key: "form".clone(), label: "Form".clone() })
+    items.push(serum.core.Choice { key: "rows".clone(), label: "Rows (10,000)".clone() })
+    items.push(serum.core.Choice { key: "network".clone(), label: "Network".clone() })
+    items.push(serum.core.Choice { key: "lab".clone(), label: "Layout Lab".clone() })
+    let nav = serum.core.navigation(serum.core.on_navigation("nav"), items, s.path.clone(), move detail)
+
+    let tb: Vec<serum.core.Node> = []
+    tb.push(serum.core.toolbar_item(serum.core.on_press("toolbar.form"), "Form", "CmdOrCtrl+1"))
+    tb.push(serum.core.toolbar_item(serum.core.on_press("toolbar.rows"), "Rows", "CmdOrCtrl+2"))
+    tb.push(serum.core.toolbar_item(serum.core.on_press("toolbar.nudge"), "Nudge", "CmdOrCtrl+Shift+A"))
+    let toolbar = serum.core.toolbar("toolbar", move tb)
+
+    let menu_items: Vec<serum.core.Node> = []
+    menu_items.push(serum.core.menu_item(serum.core.on_press("menu.about"), "About Serum", "CmdOrCtrl+I"))
+    menu_items.push(serum.core.menu_item(serum.core.on_press("menu.delete_draft"), "Delete Draft...", ""))
+    let menu = serum.core.menu("menu", move menu_items)
+
+    let kids: Vec<serum.core.Node> = []
+    kids.push(move toolbar)
+    kids.push(move menu)
+    kids.push(move nav)
+    if s.dialog != DIALOG_NONE {
+        kids.push(build_dialog(s))
+    }
+    serum.core.root("Serum Reference", s.appearance.clone(), s.locale.clone(), move kids)
+}
