@@ -1,0 +1,73 @@
+namespace serum.reference.abi
+
+priv fn host_bytes() -> Vec<u8> {
+    let h = serum.core.HostInfo {
+        platform: "macos".clone()
+        locale: "en-US".clone()
+        appearance: "light".clone()
+        text_scale: 100
+        reduce_motion: false
+        high_contrast: false
+    }
+    serum.core.encode_host_info(h)
+}
+
+test "protocol version is one" {
+    assert protocol_version() == 1
+}
+
+test "create rejects bad host info and accepts good host info" {
+    let bad: Vec<u8> = b"garbage"
+    let nothing: Vec<u8> = []
+    assert create(bad, nothing) == 0
+    let host = host_bytes()
+    let none: Vec<u8> = []
+    let handle = create(host, none)
+    assert handle != 0
+    destroy(handle)
+}
+
+test "dispatch snapshot inspect and manifest return buffers" {
+    let host = host_bytes()
+    let none: Vec<u8> = []
+    let handle = create(host, none)
+    assert handle != 0
+    let payload = serum.core.Props.new()
+    payload.add_str("key", "rows")
+    let ev = serum.core.Event { version: 1, node: "nav".clone(), kind: .Select, payload }
+    let ev_bytes = serum.core.encode_event(ev)
+    let out_len = 0u64
+    let frame = dispatch(handle, ev_bytes, mut out_len)
+    assert !frame.is_null()
+    assert out_len > 16
+    release(.Some(frame))
+
+    let snap_len = 0u64
+    let snap = snapshot(handle, mut snap_len)
+    assert !snap.is_null()
+    assert snap_len > 8
+    release(.Some(snap))
+
+    let json_len = 0u64
+    let json = inspect(handle, mut json_len)
+    assert !json.is_null()
+    assert json_len > 16
+    release(.Some(json))
+
+    let man_len = 0u64
+    let man = app_manifest(mut man_len)
+    assert !man.is_null()
+    assert man_len > 16
+    release(.Some(man))
+
+    // Invalid handle is rejected cleanly (no trap).
+    let bad_len = 0u64
+    let bad = dispatch(123456789, ev_bytes, mut bad_len)
+    assert bad.is_null()
+    assert bad_len == 0
+    destroy(handle)
+    let again_len = 0u64
+    let again = dispatch(handle, ev_bytes, mut again_len)
+    assert again.is_null()
+    assert again_len == 0
+}
