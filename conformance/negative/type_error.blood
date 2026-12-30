@@ -1,0 +1,5 @@
+// Negative test for F1: must fail `blood check` with a type error.
+fn main() {
+    let count: u64 = "not-a-number"
+    let _ = count
+}
