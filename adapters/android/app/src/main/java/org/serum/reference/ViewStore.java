@@ -1,10 +1,13 @@
 package org.serum.reference;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+
+import androidx.core.content.ContextCompat;
 
 import java.util.HashMap;
 import java.util.List;
@@ -87,7 +90,26 @@ final class ViewStore {
 
     int themeColor(int attr, int fallback) {
         TypedValue value = new TypedValue();
-        return context.getTheme().resolveAttribute(attr, value, true) ? value.data : fallback;
+        if (!context.getTheme().resolveAttribute(attr, value, true)) {
+            return fallback;
+        }
+        if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+            return value.data;
+        }
+        if (value.resourceId != 0) {
+            return ContextCompat.getColor(context, value.resourceId);
+        }
+        return value.data;
+    }
+
+    ColorStateList themeColorState(int attr, int fallback) {
+        return ColorStateList.valueOf(themeColor(attr, fallback));
+    }
+
+    int themeResId(int attr) {
+        TypedValue value = new TypedValue();
+        return context.getTheme().resolveAttribute(attr, value, true) ? value.resourceId : 0;
     }
 
     int dp(int value) {
