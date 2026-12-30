@@ -1,0 +1,9 @@
+Workspace {
+    members: [
+        "core",
+        "abi",
+        "abi/reference_exports",
+        "examples/reference",
+        "conformance/gen",
+    ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "serum-reference",
+  "appName": "Serum Reference",
+  "bundleId": "com.serum.reference",
+  "appPackage": "serum.reference",
+  "exportsPackage": "serum.reference.abi",
+  "serumRoot": "."
+}
