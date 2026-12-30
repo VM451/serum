@@ -366,19 +366,23 @@ static void test_secret_redaction() {
 }
 
 static void test_multithread_serialization() {
+    constexpr int worker_count = 8;
+    constexpr int dispatches_per_worker = 1250;
+    constexpr int dispatch_count = worker_count * dispatches_per_worker;
+    const std::string name = "คุณน้ำ 日本語 👩🏽‍💻";
     CoreSession s(HostInfo(), std::nullopt, kViews, kEffects);
     Props p;
     p.set_u64("revision", 1);
-    p.set_str("text", "Concurrent");
+    p.set_str("text", name);
     s.dispatch(Event::change("f.name", p));
 
     std::mutex mu;
     std::vector<uint64_t> sequences;
     std::vector<std::string> errors;
     std::vector<std::thread> threads;
-    for (int t = 0; t < 8; ++t) {
+    for (int t = 0; t < worker_count; ++t) {
         threads.emplace_back([&] {
-            for (int i = 0; i < 25; ++i) {
+            for (int i = 0; i < dispatches_per_worker; ++i) {
                 try {
                     Frame f = s.dispatch(Event::focus("f.name"));
                     std::lock_guard<std::mutex> lock(mu);
@@ -386,19 +390,24 @@ static void test_multithread_serialization() {
                 } catch (const std::exception& e) {
                     std::lock_guard<std::mutex> lock(mu);
                     errors.push_back(e.what());
+                    break;
                 }
             }
         });
     }
     for (auto& th : threads) th.join();
     CHECK(errors.empty());
-    CHECK_EQ(sequences.size(), size_t(200));
+    CHECK_EQ(sequences.size(), size_t(dispatch_count));
     std::set<uint64_t> unique(sequences.begin(), sequences.end());
-    CHECK_EQ(unique.size(), size_t(200));
-    CHECK_EQ(*std::max_element(sequences.begin(), sequences.end()), uint64_t(201));
+    CHECK_EQ(unique.size(), size_t(dispatch_count));
+    CHECK(!unique.empty() && *unique.begin() == 2 && *unique.rbegin() == dispatch_count + 1);
     Frame fin = s.dispatch(Event::lifecycle("resume"));
-    CHECK_EQ(fin.find("f.name")->props.str("text").value_or(""), std::string("Concurrent"));
-    CHECK_EQ(fin.find("f.name")->props.u64("revision").value_or(0), uint64_t(1));
+    const Node* field = fin.find("f.name");
+    CHECK(field != nullptr);
+    if (field) {
+        CHECK_EQ(field->props.str("text").value_or(""), name);
+        CHECK_EQ(field->props.u64("revision").value_or(0), uint64_t(1));
+    }
 }
 
 // ---------------------------------------------------------------------------
