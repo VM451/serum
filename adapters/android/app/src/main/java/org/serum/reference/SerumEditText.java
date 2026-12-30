@@ -8,9 +8,10 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
-import android.widget.EditText;
 
-final class SerumEditText extends EditText {
+import com.google.android.material.textfield.TextInputEditText;
+
+final class SerumEditText extends TextInputEditText {
     interface OnCompositionFinished {
         void finished(String text);
     }

@@ -1,20 +1,27 @@
 package org.serum.reference;
 
+import android.content.Context;
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
-import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
-import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.Filter;
 import android.widget.LinearLayout;
-import android.widget.Spinner;
 import android.widget.TextView;
+
+import androidx.core.widget.TextViewCompat;
+
+import com.google.android.material.R;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.divider.MaterialDivider;
+import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
+import com.google.android.material.textfield.TextInputLayout;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -30,85 +37,112 @@ final class InputViews {
     private static final int DEFAULT_LIST_VISIBLE = 20;
 
     private static final class FieldState {
+        final TextInputLayout layout;
         final SerumEditText input;
         final FieldSync sync;
         boolean suppressWatcher;
 
-        FieldState(SerumEditText input, FieldSync sync) {
+        FieldState(TextInputLayout layout, SerumEditText input, FieldSync sync) {
+            this.layout = layout;
             this.input = input;
             this.sync = sync;
         }
     }
 
+    private static final class PickerState {
+        final TextInputLayout layout;
+        final MaterialAutoCompleteTextView dropdown;
+        String signature;
+        String selectedKey;
+        String[] keys = new String[0];
+
+        PickerState(TextInputLayout layout, MaterialAutoCompleteTextView dropdown) {
+            this.layout = layout;
+            this.dropdown = dropdown;
+        }
+    }
+
+    private static final class NoFilterAdapter extends ArrayAdapter<String> {
+        private final String[] items;
+
+        NoFilterAdapter(Context context, String[] items) {
+            super(context, android.R.layout.simple_dropdown_item_1line, items);
+            this.items = items;
+        }
+
+        @Override
+        public Filter getFilter() {
+            return new Filter() {
+                @Override
+                protected FilterResults performFiltering(CharSequence constraint) {
+                    FilterResults results = new FilterResults();
+                    results.values = items;
+                    results.count = items.length;
+                    return results;
+                }
+
+                @Override
+                protected void publishResults(CharSequence constraint, FilterResults results) {
+                    notifyDataSetChanged();
+                }
+            };
+        }
+    }
+
     private final ViewStore store;
     private final Map<String, FieldState> fields = new HashMap<>();
+    private final Map<String, PickerState> pickers = new HashMap<>();
     private final Map<String, Long> listRequestedFirst = new HashMap<>();
-    private String activeNavId;
-    private int activeNavDepth;
 
     InputViews(ViewStore store) {
         this.store = store;
     }
 
-    String activeNavId() {
-        return activeNavId;
-    }
-
-    int activeNavDepth() {
-        return activeNavDepth;
-    }
-
-    void resetNav() {
-        activeNavId = null;
-        activeNavDepth = 0;
-    }
-
     void retainAll(Set<String> seenIds) {
         fields.keySet().retainAll(seenIds);
+        pickers.keySet().retainAll(seenIds);
         listRequestedFirst.keySet().retainAll(seenIds);
     }
 
     void clear() {
         fields.clear();
+        pickers.clear();
         listRequestedFirst.clear();
-        resetNav();
     }
 
     View renderField(String id, String kind, JSONObject props, boolean secure) {
-        LinearLayout container = (LinearLayout) store.get(id, kind);
-        TextView labelView;
+        TextInputLayout layout = (TextInputLayout) store.get(id, kind);
         FieldState state = fields.get(id);
-        if (container == null || state == null) {
-            container = new LinearLayout(store.context);
-            container.setOrientation(LinearLayout.VERTICAL);
-            labelView = new TextView(store.context);
-            labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            SerumEditText input = new SerumEditText(store.context);
+        if (layout == null || state == null) {
+            layout = new TextInputLayout(store.context, null, R.attr.textInputOutlinedStyle);
+            layout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+            SerumEditText input = new SerumEditText(layout.getContext());
             input.setId(View.generateViewId());
             input.setMinHeight(store.dp(48));
             input.setMinimumHeight(store.dp(48));
             if (secure) {
                 input.setInputType(InputType.TYPE_CLASS_TEXT
                         | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                layout.setEndIconMode(TextInputLayout.END_ICON_PASSWORD_TOGGLE);
             }
-            labelView.setLabelFor(input.getId());
-            FieldState created = new FieldState(input, new FieldSync(
+            layout.addView(input, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            FieldState created = new FieldState(layout, input, new FieldSync(
                     secure ? "" : props.optString("text"), props.optLong("revision")));
             wireFieldListeners(id, created, secure);
-            container.addView(labelView);
-            container.addView(input, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             fields.put(id, created);
-            store.put(id, kind, container);
+            store.put(id, kind, layout);
             state = created;
             if (!secure) setFieldTextQuietly(state, props.optString("text"));
-        } else {
-            labelView = (TextView) container.getChildAt(0);
         }
 
-        labelView.setText(props.optString("label"));
-        state.input.setHint(props.optString("placeholder"));
-        state.input.setEnabled(props.optBoolean("enabled", true));
+        String label = props.optString("label");
+        String placeholder = props.optString("placeholder");
+        boolean enabled = props.optBoolean("enabled", true);
+        state.layout.setHint(label);
+        state.layout.setPlaceholderText(placeholder.isEmpty() ? null : placeholder);
+        state.layout.setEnabled(enabled);
+        state.input.setEnabled(enabled);
         long coreRevision = props.optLong("revision");
         if (secure) {
             if (coreRevision > state.sync.revision()) {
@@ -122,7 +156,7 @@ final class InputViews {
                 setFieldTextQuietly(state, props.optString("text"));
             }
         }
-        return container;
+        return state.layout;
     }
 
     private void wireFieldListeners(String id, FieldState state, boolean secure) {
@@ -180,112 +214,89 @@ final class InputViews {
     }
 
     View renderToggle(String id, JSONObject props) {
-        CheckBox box = (CheckBox) store.get(id, "toggle");
-        if (box == null) {
-            box = new CheckBox(store.context);
-            box.setMinHeight(store.dp(48));
-            box.setMinimumHeight(store.dp(48));
-            store.put(id, "toggle", box);
+        MaterialSwitch toggle = (MaterialSwitch) store.get(id, "toggle");
+        if (toggle == null) {
+            toggle = new MaterialSwitch(store.context);
+            toggle.setMinHeight(store.dp(48));
+            toggle.setMinimumHeight(store.dp(48));
+            store.put(id, "toggle", toggle);
         }
-        box.setOnCheckedChangeListener(null);
-        box.setText(props.optString("label"));
-        box.setChecked(props.optBoolean("checked"));
-        box.setOnCheckedChangeListener((view, checked) -> store.sink.sendToggle(id, checked));
-        return box;
+        toggle.setOnCheckedChangeListener(null);
+        toggle.setText(props.optString("label"));
+        toggle.setEnabled(props.optBoolean("enabled", true));
+        toggle.setChecked(props.optBoolean("checked"));
+        toggle.setOnCheckedChangeListener((view, checked) -> store.sink.sendToggle(id, checked));
+        return toggle;
     }
 
     View renderPicker(String id, JSONObject props) throws JSONException {
-        LinearLayout container = (LinearLayout) store.get(id, "picker");
-        TextView labelView;
-        Spinner spinner;
-        if (container == null) {
-            container = new LinearLayout(store.context);
-            container.setOrientation(LinearLayout.VERTICAL);
-            labelView = new TextView(store.context);
-            labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            spinner = new Spinner(store.context);
-            spinner.setId(View.generateViewId());
-            spinner.setMinimumHeight(store.dp(48));
-            labelView.setLabelFor(spinner.getId());
-            container.addView(labelView);
-            container.addView(spinner);
-            store.put(id, "picker", container);
-        } else {
-            labelView = (TextView) container.getChildAt(0);
-            spinner = (Spinner) container.getChildAt(1);
+        TextInputLayout layout = (TextInputLayout) store.get(id, "picker");
+        PickerState state = pickers.get(id);
+        if (layout == null || state == null) {
+            layout = new TextInputLayout(
+                    store.context, null, R.attr.textInputOutlinedExposedDropdownMenuStyle);
+            layout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
+            MaterialAutoCompleteTextView dropdown =
+                    new MaterialAutoCompleteTextView(layout.getContext());
+            dropdown.setId(View.generateViewId());
+            dropdown.setInputType(InputType.TYPE_NULL);
+            dropdown.setKeyListener(null);
+            dropdown.setMinimumHeight(store.dp(48));
+            layout.addView(dropdown, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            state = new PickerState(layout, dropdown);
+            PickerState bound = state;
+            dropdown.setOnItemClickListener((parent, view, position, rowId) -> {
+                if (position < 0 || position >= bound.keys.length) return;
+                String chosen = bound.keys[position];
+                if (chosen.equals(bound.selectedKey)) return;
+                bound.selectedKey = chosen;
+                store.sink.send(NativeCore.EVENT_SELECT, id, chosen, 0, 0);
+            });
+            pickers.put(id, state);
+            store.put(id, "picker", layout);
         }
+
         String label = props.optString("label");
-        labelView.setText(label);
-        bindChoices(id, spinner, props.optJSONArray("options"), props.optString("selected"), label);
-        return container;
-    }
+        boolean enabled = props.optBoolean("enabled", true);
+        state.layout.setHint(label);
+        state.layout.setEnabled(enabled);
+        state.dropdown.setContentDescription(label);
+        state.dropdown.setEnabled(enabled);
 
-    View renderNavigation(String id, JSONObject props, List<View> detailChildren)
-            throws JSONException {
-        JSONArray path = props.optJSONArray("path");
-        activeNavId = id;
-        activeNavDepth = path == null ? 0 : path.length();
-
-        LinearLayout container = (LinearLayout) store.get(id, "navigation");
-        Spinner spinner;
-        LinearLayout detailHost;
-        if (container == null) {
-            container = new LinearLayout(store.context);
-            container.setOrientation(LinearLayout.VERTICAL);
-            spinner = new Spinner(store.context);
-            spinner.setMinimumHeight(store.dp(48));
-            detailHost = new LinearLayout(store.context);
-            detailHost.setOrientation(LinearLayout.VERTICAL);
-            container.addView(spinner);
-            container.addView(detailHost);
-            store.put(id, "navigation", container);
-        } else {
-            spinner = (Spinner) container.getChildAt(0);
-            detailHost = (LinearLayout) container.getChildAt(1);
+        JSONArray choices = props.optJSONArray("options");
+        String selected = props.optString("selected");
+        if (choices == null || choices.length() == 0) {
+            state.keys = new String[0];
+            state.selectedKey = selected;
+            state.dropdown.setText("", false);
+            return state.layout;
         }
-        String selected = path != null && path.length() > 0 ? path.optString(0) : "";
-        bindChoices(id, spinner, props.optJSONArray("items"), selected, "Navigation");
-        ViewStore.reconcile(detailHost, detailChildren);
-        return container;
-    }
 
-    private void bindChoices(String id, Spinner spinner, JSONArray choices,
-                             String selected, String label) throws JSONException {
-        if (choices == null || choices.length() == 0) return;
         String[] labels = new String[choices.length()];
         String[] keys = new String[choices.length()];
         StringBuilder sig = new StringBuilder();
-        int selectedIndex = 0;
+        String selectedLabel = "";
         for (int i = 0; i < choices.length(); i++) {
             JSONObject item = choices.getJSONObject(i);
             labels[i] = item.optString("label");
             keys[i] = item.optString("key");
             sig.append(keys[i]).append('\0').append(labels[i]).append('\n');
-            if (keys[i].equals(selected)) selectedIndex = i;
+            if (keys[i].equals(selected)) selectedLabel = labels[i];
         }
-        ViewStore.CachedView entry = store.entry(id);
-        spinner.setContentDescription(label);
+
         String signature = sig.toString();
-        if (entry == null || !signature.equals(entry.signature)) {
-            spinner.setAdapter(new ArrayAdapter<>(
-                    store.context, android.R.layout.simple_spinner_dropdown_item, labels));
-            if (entry != null) entry.signature = signature;
+        if (!signature.equals(state.signature)) {
+            state.dropdown.setAdapter(new NoFilterAdapter(state.layout.getContext(), labels));
+            state.signature = signature;
         }
-        if (entry != null) entry.selectedKey = selected;
-        spinner.setOnItemSelectedListener(null);
-        if (spinner.getSelectedItemPosition() != selectedIndex) {
-            spinner.setSelection(selectedIndex, false);
+        state.keys = keys;
+        state.selectedKey = selected;
+        String current = state.dropdown.getText() == null ? "" : state.dropdown.getText().toString();
+        if (!current.equals(selectedLabel)) {
+            state.dropdown.setText(selectedLabel, false);
         }
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onNothingSelected(AdapterView<?> parent) {}
-            public void onItemSelected(AdapterView<?> p, View v, int position, long itemId) {
-                if (position < 0 || position >= keys.length) return;
-                String chosen = keys[position];
-                if (entry != null && chosen.equals(entry.selectedKey)) return;
-                if (entry != null) entry.selectedKey = chosen;
-                store.sink.send(NativeCore.EVENT_SELECT, id, chosen, 0, 0);
-            }
-        });
+        return state.layout;
     }
 
     View renderList(String id, JSONObject props) throws JSONException {
@@ -300,8 +311,9 @@ final class InputViews {
         long first = props.optLong("first", 0L);
         long count = props.optLong("count", 0L);
         String selectedKey = props.optString("selected", "");
+        int rowCount = rows == null ? 0 : rows.length();
         long requestedFirst = listRequestedFirst.getOrDefault(id, first);
-        if (requestedFirst < first || requestedFirst >= first + (rows == null ? 0 : rows.length())) {
+        if (requestedFirst < first || requestedFirst >= first + rowCount) {
             requestedFirst = first;
             listRequestedFirst.put(id, requestedFirst);
         }
@@ -309,35 +321,58 @@ final class InputViews {
 
         List<View> desired = new ArrayList<>();
         TextView summary = new TextView(store.context);
-        summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        summary.setText((rows == null || rows.length() == 0 || count == 0)
-                ? "No rows"
-                : "Rows " + (first + 1) + "-" + (first + rows.length()) + " of " + count);
+        int summaryStyle = store.themeResId(R.attr.textAppearanceBodySmall);
+        if (summaryStyle != 0) TextViewCompat.setTextAppearance(summary, summaryStyle);
+        summary.setTextColor(store.themeColor(R.attr.colorOnSurfaceVariant, 0xFF40484B));
+        summary.setPadding(store.dp(16), store.dp(8), store.dp(16), store.dp(8));
+        summary.setText((rowCount == 0 || count == 0)
+                ? "No rows in this list"
+                : "Rows " + (first + 1) + "-" + (first + rowCount) + " of " + count);
         desired.add(summary);
 
         if (rows != null) {
-            for (int i = 0; i < rows.length(); i++) {
+            int bodyStyle = store.themeResId(R.attr.textAppearanceBodyLarge);
+            int rippleRes = store.themeResId(android.R.attr.selectableItemBackground);
+            int selectedBg = store.themeColor(R.attr.colorSecondaryContainer, 0xFFCFE6EE);
+            int selectedFg = store.themeColor(R.attr.colorOnSecondaryContainer, 0xFF071E24);
+            int normalFg = store.themeColor(R.attr.colorOnSurface, 0xFF171C1E);
+            for (int i = 0; i < rowCount; i++) {
                 JSONObject row = rows.getJSONObject(i);
                 String rowKey = row.optString("key");
                 String rowLabel = row.optString("label");
-                Button rowButton = new Button(store.context, null, android.R.attr.borderlessButtonStyle);
-                rowButton.setMinHeight(store.dp(48));
-                rowButton.setMinimumHeight(store.dp(48));
-                rowButton.setAllCaps(false);
-                rowButton.setText(rowLabel);
                 boolean isSelected = rowKey.equals(selectedKey);
-                rowButton.setSelected(isSelected);
-                if (Build.VERSION.SDK_INT >= 30) {
-                    rowButton.setStateDescription(isSelected ? "Selected" : null);
-                } else if (isSelected) {
-                    rowButton.setContentDescription(rowLabel + ", selected");
+
+                TextView rowView = new TextView(store.context);
+                if (bodyStyle != 0) TextViewCompat.setTextAppearance(rowView, bodyStyle);
+                rowView.setText(rowLabel);
+                rowView.setGravity(Gravity.CENTER_VERTICAL);
+                rowView.setMinHeight(store.dp(48));
+                rowView.setMinimumHeight(store.dp(48));
+                rowView.setPadding(store.dp(16), store.dp(12), store.dp(16), store.dp(12));
+                rowView.setClickable(true);
+                rowView.setFocusable(true);
+                rowView.setSelected(isSelected);
+                if (isSelected) {
+                    rowView.setBackgroundColor(selectedBg);
+                    rowView.setTextColor(selectedFg);
+                } else {
+                    if (rippleRes != 0) rowView.setBackgroundResource(rippleRes);
+                    rowView.setTextColor(normalFg);
                 }
-                rowButton.setOnClickListener(v -> store.sink.send(
+                if (Build.VERSION.SDK_INT >= 30) {
+                    rowView.setStateDescription(isSelected ? "Selected" : null);
+                } else if (isSelected) {
+                    rowView.setContentDescription(rowLabel + ", selected");
+                }
+                rowView.setOnClickListener(v -> store.sink.send(
                         NativeCore.EVENT_SELECT, id, rowKey, 0, 0));
-                desired.add(rowButton);
+                desired.add(rowView);
+                if (i + 1 < rowCount) {
+                    desired.add(new MaterialDivider(store.context));
+                }
             }
         }
-        LinearLayout pager = buildPager(id, first, count, rows == null ? 0 : rows.length(), currentRequest);
+        LinearLayout pager = buildPager(id, first, count, rowCount, currentRequest);
         if (pager.getChildCount() > 0) desired.add(pager);
         ViewStore.reconcile(container, desired);
         return container;
@@ -346,9 +381,12 @@ final class InputViews {
     private LinearLayout buildPager(String id, long first, long count, int len, long currentRequest) {
         LinearLayout pager = new LinearLayout(store.context);
         pager.setOrientation(LinearLayout.HORIZONTAL);
+        pager.setPadding(store.dp(8), store.dp(8), store.dp(8), store.dp(8));
         if (first > 0) {
-            Button prev = new Button(store.context);
+            MaterialButton prev = new MaterialButton(
+                    store.context, null, R.attr.materialButtonOutlinedStyle);
             prev.setMinHeight(store.dp(48));
+            prev.setAllCaps(false);
             prev.setText("Previous rows");
             prev.setOnClickListener(v -> {
                 long target = Math.max(0L, currentRequest - DEFAULT_LIST_VISIBLE);
@@ -358,8 +396,10 @@ final class InputViews {
             pager.addView(prev);
         }
         if (first + len < count) {
-            Button next = new Button(store.context);
+            MaterialButton next = new MaterialButton(
+                    store.context, null, R.attr.materialButtonOutlinedStyle);
             next.setMinHeight(store.dp(48));
+            next.setAllCaps(false);
             next.setText("Next rows");
             next.setOnClickListener(v -> {
                 long target = Math.min(count - 1, currentRequest + DEFAULT_LIST_VISIBLE);
@@ -368,6 +408,7 @@ final class InputViews {
             });
             pager.addView(next);
         }
+        ViewStore.applySpacing(pager, true, store.dp(8));
         return pager;
     }
 }
