@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
-  <title id="title">Serum — native UI framework for Blood</title>
-  <desc id="desc">Serum hero. App state and UI logic are written once in Blood, then rendered through a small C ABI with SwiftUI and AppKit on macOS and WinUI 3 on Windows. The Windows host is source only and has not been compiled or run yet.</desc>
+  <title id="title">Serum: cross-platform native UI framework for Blood</title>
+  <desc id="desc">Serum hero. Write app state and UI once in Blood, emit an immutable versioned UI tree over a small C ABI, and render real native controls on macOS, Windows, iOS, iPadOS, Linux, Android, and WebAssembly with no webview, JavaScript runtime, or custom UI renderer.</desc>
 
   <defs>
     <linearGradient id="serum-bg" x1="0" y1="0" x2="1" y2="1">
