@@ -1,0 +1,120 @@
+/// Serum C ABI exports (protocol v1). Every call follows the rules in
+/// abi/PROTOCOL.md: UTF-8 with explicit length, one serial core queue on the
+/// host side, trap code checked after every call, returned buffers freed with
+/// serum_release.
+namespace serum.reference.abi
+
+priv extern service LibcAlloc {
+    fn c_malloc(n: std.ffi.CSize) -> Option<std.ffi.MutPtr<u8>> = "malloc"
+    fn c_free(p: Option<std.ffi.MutPtr<u8>>) = "free"
+}
+
+priv fn alloc_copy(bytes: [u8]) -> std.ffi.MutPtr<u8> needs { std.Unsafe, LibcAlloc } {
+    let size: u64 = if bytes.len() == 0 { 1 } else { bytes.len() }
+    let .Some(p) = LibcAlloc.c_malloc(std.ffi.CSize.from_u64(size)) else { return std.ffi.MutPtr.null<u8>() }
+    for i in 0..bytes.len() {
+        p.write_at(i, bytes[i])
+    }
+    p
+}
+
+/// Handshake: must equal serum.abi.protocol_version() before any other call.
+@export("serum_protocol_version")
+pub fn protocol_version() -> u32 {
+    serum.abi.protocol_version()
+}
+
+/// Start an app instance from host info bytes and an optional saved snapshot.
+/// Returns 0 on invalid host info or allocation failure (check the trap code).
+/// An invalid snapshot is not an error: the app starts clean instead.
+@export("serum_create")
+pub fn create(host_info: [u8], saved_snapshot: [u8]) -> u64 {
+    let info = serum.core.decode_host_info(host_info) catch { _ => return 0u64 }
+    let ops = serum.reference.ops()
+    let saved = saved_snapshot.to_vec()
+    serum.abi.create<serum.reference.State>(ops, move info, move saved)
+}
+
+/// Apply one event. Returns a newly allocated frame buffer, or NULL with
+/// out_len = 0 when the handle or event is rejected. The host copies the bytes
+/// and calls serum_release.
+@export("serum_dispatch")
+pub fn dispatch(handle: u64, event: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    out_len = 0
+    let ops = serum.reference.ops()
+    let frame = serum.abi.dispatch<serum.reference.State>(ops, handle, event)
+    let .Some(bytes) = frame else { return std.ffi.MutPtr.null<u8>() }
+    let p = provide { std.Unsafe, LibcAlloc } { alloc_copy(bytes) }
+    if p.is_null() { return p }
+    out_len = bytes.len()
+    p
+}
+
+/// Persistable app state (never contains secret values).
+@export("serum_snapshot")
+pub fn snapshot(handle: u64, mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    out_len = 0
+    let ops = serum.reference.ops()
+    let bytes = serum.abi.snapshot<serum.reference.State>(ops, handle)
+    let .Some(data) = bytes else { return std.ffi.MutPtr.null<u8>() }
+    let p = provide { std.Unsafe, LibcAlloc } { alloc_copy(data) }
+    if p.is_null() { return p }
+    out_len = data.len()
+    p
+}
+
+/// JSON dump of the current screen (debug tree inspector, F9).
+@export("serum_inspect")
+pub fn inspect(handle: u64, mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    out_len = 0
+    let ops = serum.reference.ops()
+    let bytes = serum.abi.inspect<serum.reference.State>(ops, handle)
+    let .Some(data) = bytes else { return std.ffi.MutPtr.null<u8>() }
+    let p = provide { std.Unsafe, LibcAlloc } { alloc_copy(data) }
+    if p.is_null() { return p }
+    out_len = data.len()
+    p
+}
+
+/// App manifest as Props bytes: name, protocol, snapshot_version, custom_views,
+/// custom_effects, builtin_effects. The host checks registrations at startup.
+@export("serum_app_manifest")
+pub fn app_manifest(mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    out_len = 0
+    let p = serum.core.Props.new()
+    p.add_str("name", "Serum Reference")
+    p.add_u64("protocol", 1)
+    p.add_u64("snapshot_version", serum.core.SNAPSHOT_SCHEMA_VERSION.to_u64())
+    p.add_strs("custom_views", ["reference.status".clone()].to_vec())
+    p.add_strs("custom_effects", ["reference.attention".clone()].to_vec())
+    p.add_strs("builtin_effects", [
+        "http.request".clone(),
+        "storage.get".clone(),
+        "storage.set".clone(),
+        "storage.remove".clone(),
+        "secret.get".clone(),
+        "secret.set".clone(),
+        "secret.delete".clone(),
+    ].to_vec())
+    let out: Vec<u8> = []
+    serum.core.put_props(mut out, p)
+    let ptr = provide { std.Unsafe, LibcAlloc } { alloc_copy(out) }
+    if ptr.is_null() { return ptr }
+    out_len = out.len()
+    ptr
+}
+
+/// Free a buffer returned by serum_dispatch, serum_snapshot, serum_inspect or
+/// serum_app_manifest. NULL is accepted.
+@export("serum_release")
+pub fn release(p: Option<std.ffi.MutPtr<u8>>) {
+    provide { LibcAlloc } {
+        LibcAlloc.c_free(p)
+    }
+}
+
+/// End an instance. Idempotent and safe on a stale handle.
+@export("serum_destroy")
+pub fn destroy(handle: u64) {
+    let _ = serum.abi.destroy<serum.reference.State>(handle)
+}
