@@ -1,0 +1,18 @@
+# Build outputs
+build/
+dist/
+adapters/macos/.build/
+adapters/macos/Vendor/libserum.a
+adapters/macos/Sources/CSerum/include/serum.h
+apps/*/build/
+apps/*/dist/
+
+# Local state
+.DS_Store
+*.log
+package.lock
+
+# Editors
+.vscode/
+.idea/
+*.swp
