@@ -1,0 +1,44 @@
+/// Large-list windowing (section 8.3). Host owns scrolling; the core sends the
+/// total count plus a window of stable keys/labels. Selection is by key.
+namespace serum.core
+
+@derive(Copy, Eq, Show)
+pub struct ListWindow {
+    pub start: u64
+    pub len: u64
+}
+
+pub fn clamp_visible(visible: u64) -> u64 {
+    if visible == 0 { 1 } else if visible > LIST_MAX_VISIBLE { LIST_MAX_VISIBLE } else { visible }
+}
+
+pub fn list_window(count: u64, first: u64, visible: u64, overscan: u64) -> ListWindow {
+    if count == 0 { return ListWindow { start: 0, len: 0 } }
+    let vis = clamp_visible(visible)
+    let over: u64 = if overscan > 100 { 100 } else { overscan }
+    let f: u64 = if first >= count { count - 1 } else { first }
+    let lo: u64 = if f > over { f - over } else { 0 }
+    let need = vis + over
+    let hi: u64 = if count - f > need { f + need } else { count }
+    ListWindow { start: lo, len: hi - lo }
+}
+
+/// Lists up to the threshold are sent whole; larger lists use a window with
+/// LIST_OVERSCAN rows on each side of the visible range.
+pub fn list_window_for(count: u64, first: u64, visible: u64) -> ListWindow {
+    if count <= LIST_VIRTUALIZE_THRESHOLD { return ListWindow { start: 0, len: count } }
+    list_window(count, first, visible, LIST_OVERSCAN)
+}
+
+@derive(Copy, Eq, Show)
+pub struct RangeRequest {
+    pub first: u64
+    pub visible: u64
+}
+
+pub fn range_from_event(e: Event) -> Option<RangeRequest> {
+    if e.kind != .Range { return .None }
+    let .Some(first) = e.payload.u64_value("first") else { return .None }
+    let .Some(visible) = e.payload.u64_value("visible") else { return .None }
+    .Some(RangeRequest { first, visible })
+}
