@@ -16,3 +16,6 @@ package.lock
 .vscode/
 .idea/
 *.swp
+
+# iOS Blood build
+adapters/macos/Vendor/ios/
