@@ -1,0 +1,127 @@
+/// Effect requests and terminal effect results (section 8.4 and 10).
+namespace serum.core
+
+pub const HTTP_TIMEOUT_MS: u64 = 10000
+pub const STORAGE_TIMEOUT_MS: u64 = 5000
+pub const SECRET_TIMEOUT_MS: u64 = 5000
+pub const CUSTOM_TIMEOUT_MS: u64 = 5000
+
+pub fn effect(request_id: u64, kind: str, timeout_ms: u64, scope: str, payload: Props) -> Effect {
+    Effect { request_id, kind: kind.clone(), timeout_ms, scope: scope.clone(), payload: payload.clone() }
+}
+
+pub fn http_get(request_id: u64, url: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("method", "GET")
+    p.add_str("url", url)
+    effect(request_id, EFFECT_HTTP_REQUEST, HTTP_TIMEOUT_MS, scope, p)
+}
+
+pub fn http_post(request_id: u64, url: str, body: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("method", "POST")
+    p.add_str("url", url)
+    p.add_str("body", body)
+    effect(request_id, EFFECT_HTTP_REQUEST, HTTP_TIMEOUT_MS, scope, p)
+}
+
+pub fn storage_get(request_id: u64, key: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("key", key)
+    effect(request_id, EFFECT_STORAGE_GET, STORAGE_TIMEOUT_MS, scope, p)
+}
+
+pub fn storage_set(request_id: u64, key: str, value: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("key", key)
+    p.add_str("value", value)
+    effect(request_id, EFFECT_STORAGE_SET, STORAGE_TIMEOUT_MS, scope, p)
+}
+
+pub fn storage_remove(request_id: u64, key: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("key", key)
+    effect(request_id, EFFECT_STORAGE_REMOVE, STORAGE_TIMEOUT_MS, scope, p)
+}
+
+pub fn secret_get(request_id: u64, key: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("key", key)
+    effect(request_id, EFFECT_SECRET_GET, SECRET_TIMEOUT_MS, scope, p)
+}
+
+pub fn secret_set(request_id: u64, key: str, value: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("key", key)
+    p.add_str("value", value)
+    effect(request_id, EFFECT_SECRET_SET, SECRET_TIMEOUT_MS, scope, p)
+}
+
+pub fn secret_delete(request_id: u64, key: str, scope: str) -> Effect {
+    let p = Props.new()
+    p.add_str("key", key)
+    effect(request_id, EFFECT_SECRET_DELETE, SECRET_TIMEOUT_MS, scope, p)
+}
+
+pub fn custom_effect(request_id: u64, kind: str, timeout_ms: u64, scope: str, payload: Props) -> Effect {
+    effect(request_id, kind, timeout_ms, scope, payload)
+}
+
+pub fn is_builtin_effect(kind: str) -> bool {
+    kind == EFFECT_HTTP_REQUEST || kind == EFFECT_STORAGE_GET || kind == EFFECT_STORAGE_SET || kind == EFFECT_STORAGE_REMOVE || kind == EFFECT_SECRET_GET || kind == EFFECT_SECRET_SET || kind == EFFECT_SECRET_DELETE
+}
+
+pub fn is_secret_effect(kind: str) -> bool {
+    kind == EFFECT_SECRET_GET || kind == EFFECT_SECRET_SET || kind == EFFECT_SECRET_DELETE
+}
+
+@derive(Copy, Eq, Show)
+pub enum EffectStatus {
+    Success
+    Failure
+    Cancelled
+    Timeout
+}
+
+pub fn EffectStatus.name(s: EffectStatus) -> str {
+    match s {
+        .Success => "success"
+        .Failure => "failure"
+        .Cancelled => "cancelled"
+        .Timeout => "timeout"
+    }
+}
+
+pub fn effect_status_from_name(name: str) -> Option<EffectStatus> {
+    if name == "success" { return .Some(.Success) }
+    if name == "failure" { return .Some(.Failure) }
+    if name == "cancelled" { return .Some(.Cancelled) }
+    if name == "timeout" { return .Some(.Timeout) }
+    .None
+}
+
+pub struct EffectResult {
+    pub request_id: u64
+    pub status: EffectStatus
+    pub result: Props
+}
+
+/// Host-to-core terminal result for one effect. Returns None for events that
+/// are not well-formed effect results (the core ignores them).
+pub fn parse_effect_result(e: Event) -> Option<EffectResult> {
+    if e.kind != .EffectResult { return .None }
+    let .Some(request_id) = e.payload.u64_value("request_id") else { return .None }
+    let .Some(status_name) = e.payload.str_value("status") else { return .None }
+    let .Some(status) = effect_status_from_name(status_name) else { return .None }
+    let entries = e.payload.nested_value("result") ?? []
+    .Some(EffectResult { request_id, status, result: Props { entries } })
+}
+
+/// Build the nested result properties for an effect result event.
+pub fn effect_result_payload(request_id: u64, status: EffectStatus, result: Props) -> Props {
+    let p = Props.new()
+    p.add_u64("request_id", request_id)
+    p.add_str("status", EffectStatus.name(status))
+    p.add_nested("result", result.entries)
+    p
+}
