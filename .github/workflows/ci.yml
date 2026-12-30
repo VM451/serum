@@ -1,0 +1,78 @@
+name: CI
+
+# NOTE: this workflow is prepared but has not been executed on GitHub-hosted
+# runners yet. Both jobs require the pinned Blood 0.0.28 toolchain to be
+# available at ~/.blood/bin/blood (or via the BLOOD environment variable /
+# BLOOD_TOOLCHAIN_CACHE secret). See docs/getting-started.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check pinned Blood toolchain (0.0.28)
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          if ! command -v blood >/dev/null 2>&1; then
+            echo "::error::Blood 0.0.28 is required on the runner (install it at ~/.blood/bin/blood)."
+            exit 1
+          fi
+          blood --version
+          blood --version | grep -q "0.0.28"
+
+      - name: Blood check and tests
+        run: |
+          export PATH="$HOME/.blood/bin:$PATH"
+          blood check
+          blood test
+
+      - name: Build Blood static library, Swift app and .app bundle
+        run: ./tools/serum build
+
+      - name: Swift tests (conformance, ABI, behavior, AppModel, perf)
+        run: swift test --package-path adapters/macos
+
+      - name: Portable C++ adapter tests and type-error/fuzz verification
+        run: |
+          ./tools/serum verify
+          ./tools/serum conformance
+
+  windows-portable:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check pinned Blood toolchain (0.0.28)
+        shell: pwsh
+        run: |
+          $blood = Get-Command blood -ErrorAction SilentlyContinue
+          if (-not $blood) {
+            Write-Error "Blood 0.0.28 is required on the runner (add it to PATH or set BLOOD)."
+            exit 1
+          }
+          blood --version
+          if (-not ((blood --version | Out-String) -match "0\.0\.28")) { throw "Wrong Blood version; pin 0.0.28" }
+
+      - name: Build Blood static library for Windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/windows | Out-Null
+          blood build serum.reference.abi --release --emit staticlib --emit-header build/windows/serum.h -o build/windows/serum.lib
+          Copy-Item build/windows/serum.h adapters/windows/include/serum/serum.h -Force
+
+      - name: Configure, build and test the portable C++17 adapter
+        shell: pwsh
+        run: |
+          cmake -S adapters/windows -B build/windows-cmake -A x64
+          cmake --build build/windows-cmake --config Release
+          ctest --test-dir build/windows-cmake -C Release --output-on-failure
+
+  # The WinUI 3 host (adapters/windows/winui) has no MSBuild project checked in
+  # yet. Add a windows-winui job once the Visual Studio project builds on a
+  # Windows runner; until then its status is "not compiled or run".
