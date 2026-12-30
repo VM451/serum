@@ -1,0 +1,509 @@
+/// Serum v0 wire protocol types.
+///
+/// The protocol is a one-way data flow: the native host owns the window, the
+/// main thread and the run loop. Blood owns application state and a pure
+/// `view`. Every host-to-core message is a binary `Event`; every core reply is
+/// a binary `Frame` (full screen tree plus effects to run).
+namespace serum.core
+
+pub const PROTOCOL_VERSION: u8 = 1
+
+/// Current application snapshot schema version (reference app migration path).
+pub const SNAPSHOT_SCHEMA_VERSION: u16 = 2
+
+/// Lists above this row count are windowed: the core sends the total count and
+/// only a visible window plus overscan, never every row.
+pub const LIST_VIRTUALIZE_THRESHOLD: u64 = 200
+pub const LIST_DEFAULT_VISIBLE: u64 = 20
+pub const LIST_OVERSCAN: u64 = 10
+pub const LIST_MAX_VISIBLE: u64 = 1000
+
+/// Host watchdog budget for one core call (section 9).
+pub const WATCHDOG_MS: u64 = 2000
+
+pub const MAX_NODE_DEPTH: u64 = 64
+pub const MAX_PROPS_DEPTH: u64 = 16
+pub const MAX_FRAME_NODES: u64 = 10000
+pub const MIN_EFFECT_TIMEOUT_MS: u64 = 1
+pub const MAX_EFFECT_TIMEOUT_MS: u64 = 600000
+pub const MODALS_ALLOWED: u64 = 1
+
+pub const PLATFORM_MACOS: str = "macos"
+pub const PLATFORM_WINDOWS: str = "windows"
+pub const APPEARANCE_LIGHT: str = "light"
+pub const APPEARANCE_DARK: str = "dark"
+
+pub const EFFECT_HTTP_REQUEST: str = "http.request"
+pub const EFFECT_STORAGE_GET: str = "storage.get"
+pub const EFFECT_STORAGE_SET: str = "storage.set"
+pub const EFFECT_STORAGE_REMOVE: str = "storage.remove"
+pub const EFFECT_SECRET_GET: str = "secret.get"
+pub const EFFECT_SECRET_SET: str = "secret.set"
+pub const EFFECT_SECRET_DELETE: str = "secret.delete"
+
+@derive(Copy, Eq, Show)
+pub enum FaultKind {
+    Truncated
+    TrailingBytes
+    BadVersion
+    BadTag
+    BadLength
+    BadUtf8
+    BadBool
+    BadPropType
+    DuplicateId
+    TooManyNodes
+    MissingProp
+    WrongPropType
+    MissingAccessibleName
+    RawStyleForbidden
+    SecretPropForbidden
+    BadChildCount
+    BadEvent
+    MultipleModals
+    BadListWindow
+    BadEffect
+    BadHostInfo
+    BadSnapshot
+    EmptyId
+    BadRoot
+}
+
+@derive(Copy, Eq, Show)
+pub struct Fault {
+    pub kind: FaultKind
+    pub at: u64
+}
+
+pub fn Fault.new(kind: FaultKind, at: u64) -> Fault {
+    Fault { kind, at }
+}
+
+pub fn fault_text(kind: FaultKind) -> str {
+    match kind {
+        .Truncated => "input ended before the value was complete"
+        .TrailingBytes => "unexpected bytes after the value"
+        .BadVersion => "unsupported protocol version"
+        .BadTag => "unknown type or event tag"
+        .BadLength => "length or depth limit exceeded"
+        .BadUtf8 => "string is not valid UTF-8"
+        .BadBool => "boolean byte is not 0 or 1"
+        .BadPropType => "unknown property value type"
+        .DuplicateId => "node id is not unique"
+        .TooManyNodes => "node count exceeds the frame limit"
+        .MissingProp => "required property is missing"
+        .WrongPropType => "property has the wrong value type"
+        .MissingAccessibleName => "control has no accessible name"
+        .RawStyleForbidden => "raw colors and fonts are not allowed in v0"
+        .SecretPropForbidden => "secret value must not appear in a frame"
+        .BadChildCount => "node has an invalid number or kind of children"
+        .BadEvent => "node declares an event its type cannot emit"
+        .MultipleModals => "only one modal is allowed at a time"
+        .BadListWindow => "list window is outside the list or too large"
+        .BadEffect => "effect is malformed"
+        .BadHostInfo => "host info is missing or invalid"
+        .BadSnapshot => "snapshot is missing or invalid"
+        .EmptyId => "node id is empty"
+        .BadRoot => "frame root is not a root node"
+    }
+}
+
+/// Component kinds in protocol v0. Every kind maps to a native control on
+/// each supported platform (see abi/PROTOCOL.md).
+@derive(Copy, Eq, Show)
+pub enum NodeKind {
+    Root
+    Text
+    Button
+    TextField
+    SecureField
+    Toggle
+    Picker
+    List
+    Stack
+    Spacer
+    Scroll
+    Image
+    Progress
+    Dialog
+    Sheet
+    Toolbar
+    ToolbarItem
+    Menu
+    MenuItem
+    Navigation
+    Custom
+}
+
+pub fn NodeKind.tag(k: NodeKind) -> u8 {
+    match k {
+        .Root => 1
+        .Text => 2
+        .Button => 3
+        .TextField => 4
+        .SecureField => 5
+        .Toggle => 6
+        .Picker => 7
+        .List => 8
+        .Stack => 9
+        .Spacer => 10
+        .Scroll => 11
+        .Image => 12
+        .Progress => 13
+        .Dialog => 14
+        .Sheet => 15
+        .Toolbar => 16
+        .ToolbarItem => 17
+        .Menu => 18
+        .MenuItem => 19
+        .Navigation => 20
+        .Custom => 21
+    }
+}
+
+pub fn node_kind_from_tag(tag: u8) -> Option<NodeKind> {
+    match tag {
+        1 => .Some(.Root)
+        2 => .Some(.Text)
+        3 => .Some(.Button)
+        4 => .Some(.TextField)
+        5 => .Some(.SecureField)
+        6 => .Some(.Toggle)
+        7 => .Some(.Picker)
+        8 => .Some(.List)
+        9 => .Some(.Stack)
+        10 => .Some(.Spacer)
+        11 => .Some(.Scroll)
+        12 => .Some(.Image)
+        13 => .Some(.Progress)
+        14 => .Some(.Dialog)
+        15 => .Some(.Sheet)
+        16 => .Some(.Toolbar)
+        17 => .Some(.ToolbarItem)
+        18 => .Some(.Menu)
+        19 => .Some(.MenuItem)
+        20 => .Some(.Navigation)
+        21 => .Some(.Custom)
+        _ => .None
+    }
+}
+
+pub fn NodeKind.name(k: NodeKind) -> str {
+    match k {
+        .Root => "root"
+        .Text => "text"
+        .Button => "button"
+        .TextField => "text_field"
+        .SecureField => "secure_field"
+        .Toggle => "toggle"
+        .Picker => "picker"
+        .List => "list"
+        .Stack => "stack"
+        .Spacer => "spacer"
+        .Scroll => "scroll"
+        .Image => "image"
+        .Progress => "progress"
+        .Dialog => "dialog"
+        .Sheet => "sheet"
+        .Toolbar => "toolbar"
+        .ToolbarItem => "toolbar_item"
+        .Menu => "menu"
+        .MenuItem => "menu_item"
+        .Navigation => "navigation"
+        .Custom => "custom"
+    }
+}
+
+/// Events a node can emit (host to core) and events in the flow (effect results).
+@derive(Copy, Eq, Show)
+pub enum EventKind {
+    Press
+    Change
+    Submit
+    Focus
+    Select
+    Range
+    Dismiss
+    Action
+    Back
+    Lifecycle
+    EffectResult
+    DebugTrap
+}
+
+pub fn EventKind.tag(k: EventKind) -> u8 {
+    match k {
+        .Press => 1
+        .Change => 2
+        .Submit => 3
+        .Focus => 4
+        .Select => 5
+        .Range => 6
+        .Dismiss => 7
+        .Action => 8
+        .Back => 9
+        .Lifecycle => 10
+        .EffectResult => 11
+        .DebugTrap => 12
+    }
+}
+
+pub fn event_kind_from_tag(tag: u8) -> Option<EventKind> {
+    match tag {
+        1 => .Some(.Press)
+        2 => .Some(.Change)
+        3 => .Some(.Submit)
+        4 => .Some(.Focus)
+        5 => .Some(.Select)
+        6 => .Some(.Range)
+        7 => .Some(.Dismiss)
+        8 => .Some(.Action)
+        9 => .Some(.Back)
+        10 => .Some(.Lifecycle)
+        11 => .Some(.EffectResult)
+        12 => .Some(.DebugTrap)
+        _ => .None
+    }
+}
+
+pub fn EventKind.name(k: EventKind) -> str {
+    match k {
+        .Press => "press"
+        .Change => "change"
+        .Submit => "submit"
+        .Focus => "focus"
+        .Select => "select"
+        .Range => "range"
+        .Dismiss => "dismiss"
+        .Action => "action"
+        .Back => "back"
+        .Lifecycle => "lifecycle"
+        .EffectResult => "effect_result"
+        .DebugTrap => "debug_trap"
+    }
+}
+
+/// Dynamic property value. Styling is by semantic token only; raw colors and
+/// fonts are rejected by the validator, never encoded.
+pub enum PropValue {
+    Bool(bool)
+    U64(u64)
+    I64(i64)
+    Str(str)
+    Bytes(Vec<u8>)
+    StrList(Vec<str>)
+    U64List(Vec<u64>)
+    Table(Vec<Props>)
+    Nested(Vec<Prop>)
+}
+
+pub struct Prop {
+    pub key: str
+    pub value: PropValue
+}
+
+pub struct Props {
+    pub entries: Vec<Prop>
+}
+
+pub fn Props.new() -> Props {
+    Props { entries: [] }
+}
+
+pub fn Props.add_bool(mut p: Props, key: str, value: bool) {
+    p.entries.push(Prop { key: key.clone(), value: .Bool(value) })
+}
+
+pub fn Props.add_u64(mut p: Props, key: str, value: u64) {
+    p.entries.push(Prop { key: key.clone(), value: .U64(value) })
+}
+
+pub fn Props.add_i64(mut p: Props, key: str, value: i64) {
+    p.entries.push(Prop { key: key.clone(), value: .I64(value) })
+}
+
+pub fn Props.add_str(mut p: Props, key: str, value: str) {
+    p.entries.push(Prop { key: key.clone(), value: .Str(value.clone()) })
+}
+
+pub fn Props.add_strs(mut p: Props, key: str, value: Vec<str>) {
+    p.entries.push(Prop { key: key.clone(), value: .StrList(value.clone()) })
+}
+
+pub fn Props.add_u64s(mut p: Props, key: str, value: Vec<u64>) {
+    p.entries.push(Prop { key: key.clone(), value: .U64List(value.clone()) })
+}
+
+pub fn Props.add_table(mut p: Props, key: str, value: Vec<Props>) {
+    p.entries.push(Prop { key: key.clone(), value: .Table(value.clone()) })
+}
+
+pub fn Props.add_nested(mut p: Props, key: str, value: Vec<Prop>) {
+    p.entries.push(Prop { key: key.clone(), value: .Nested(value.clone()) })
+}
+
+pub fn Props.has(p: Props, key: str) -> bool {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key { return true }
+    }
+    false
+}
+
+pub fn Props.str_value(p: Props, key: str) -> Option<str> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .Str(s) { return .Some(s.clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.u64_value(p: Props, key: str) -> Option<u64> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .U64(v) { return .Some(v) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.i64_value(p: Props, key: str) -> Option<i64> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .I64(v) { return .Some(v) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.bool_value(p: Props, key: str) -> Option<bool> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .Bool(v) { return .Some(v) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.strs_value(p: Props, key: str) -> Option<Vec<str>> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .StrList(v) { return .Some(v.clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.u64s_value(p: Props, key: str) -> Option<Vec<u64>> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .U64List(v) { return .Some(v.clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.table_value(p: Props, key: str) -> Option<Vec<Props>> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .Table(v) { return .Some(v.clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.nested_value(p: Props, key: str) -> Option<Vec<Prop>> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .Nested(v) { return .Some(v.clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn Props.bytes_value(p: Props, key: str) -> Option<Vec<u8>> {
+    for i in 0..p.entries.len() {
+        if p.entries[i].key == key {
+            if p.entries[i].value is .Bytes(v) { return .Some(v.clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub struct Node {
+    pub id: str
+    pub kind: NodeKind
+    pub props: Props
+    pub children: Vec<Node>
+    pub events: Vec<EventKind>
+}
+
+pub fn Node.make(id: str, kind: NodeKind, move props: Props, move children: Vec<Node>, move events: Vec<EventKind>) -> Node {
+    Node { id: id.clone(), kind, props: move props, children: move children, events: move events }
+}
+
+pub fn Node.leaf(id: str, kind: NodeKind, move props: Props, move events: Vec<EventKind>) -> Node {
+    Node { id: id.clone(), kind, props: move props, children: [], events: move events }
+}
+
+pub struct Effect {
+    pub request_id: u64
+    pub kind: str
+    pub timeout_ms: u64
+    pub scope: str
+    pub payload: Props
+}
+
+pub struct Frame {
+    pub version: u8
+    pub sequence: u64
+    pub root: Node
+    pub effects: Vec<Effect>
+}
+
+pub struct Event {
+    pub version: u8
+    pub node: str
+    pub kind: EventKind
+    pub payload: Props
+}
+
+pub struct HostInfo {
+    pub platform: str
+    pub locale: str
+    pub appearance: str
+    pub text_scale: u64
+    pub reduce_motion: bool
+    pub high_contrast: bool
+}
+
+pub fn HostInfo.default() -> HostInfo {
+    HostInfo {
+        platform: "unknown".clone()
+        locale: "en-US".clone()
+        appearance: APPEARANCE_LIGHT.clone()
+        text_scale: 100
+        reduce_motion: false
+        high_contrast: false
+    }
+}
+
+/// Application hooks for the generic ABI engine. `update` appends effects and
+/// `render` writes a complete validated frame into `out`; both use out
+/// parameters so the engine controls sequencing and shared state ownership.
+pub struct Ops<S> {
+    pub init: fn(move HostInfo, move Vec<u8>) -> S
+    pub update: fn(mut S, Event, mut Vec<Effect>)
+    pub render: fn(S, u64, [Effect], mut Vec<u8>)
+    pub snapshot: fn(S, mut Vec<u8>)
+    pub inspect: fn(S, mut Vec<u8>)
+}
