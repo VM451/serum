@@ -1,0 +1,45 @@
+/// Ops wiring for the reference app (used by the ABI engine and tests).
+namespace serum.reference
+
+pub fn app_init(host: serum.core.HostInfo, saved: Vec<u8>) -> State {
+    initial(host, saved)
+}
+
+pub fn app_update(mut s: State, event: serum.core.Event, mut effects: Vec<serum.core.Effect>) {
+    update(mut s, event, mut effects)
+}
+
+/// Renders a complete frame. Validation runs first; `out` stays empty on a bug.
+pub fn app_render(s: State, seq: u64, effects: [serum.core.Effect], mut out: Vec<u8>) {
+    let fx = effects.to_vec()
+    let frame = serum.core.Frame { version: 1, sequence: seq, root: view(s), effects: fx }
+    let ok = try {
+        serum.core.validate_frame(frame)?
+        true
+    } catch {
+        _ => false
+    }
+    if ok { serum.core.put_frame(mut out, frame) }
+}
+
+/// Append the persistable snapshot bytes. Secrets are never included.
+pub fn app_snapshot(s: State, mut out: Vec<u8>) {
+    let bytes = snapshot_encode(s)
+    out.push_bytes(bytes)
+}
+
+/// JSON dump of the current screen for the debug tree inspector (F9).
+pub fn app_inspect(s: State, mut out: Vec<u8>) {
+    let none: Vec<serum.core.Effect> = []
+    serum.core.json_frame_body(mut out, 0, view(s), none)
+}
+
+pub fn ops() -> serum.core.Ops<State> {
+    serum.core.Ops<State> {
+        init: { (move host: serum.core.HostInfo, move saved: Vec<u8>) -> State => app_init(host, saved) }
+        update: { (mut s: State, event: serum.core.Event, mut effects: Vec<serum.core.Effect>) -> () => app_update(mut s, event, mut effects) }
+        render: { (s: State, seq: u64, effects: [serum.core.Effect], mut out: Vec<u8>) -> () => app_render(s, seq, effects, mut out) }
+        snapshot: { (s: State, mut out: Vec<u8>) -> () => app_snapshot(s, mut out) }
+        inspect: { (s: State, mut out: Vec<u8>) -> () => app_inspect(s, mut out) }
+    }
+}
