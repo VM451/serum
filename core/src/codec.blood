@@ -1,0 +1,338 @@
+/// Compact binary encoding for the Serum protocol.
+///
+/// Layout (all integers little-endian unless stated):
+///   Frame  = u8 version, u64 sequence, Node root, u32 effect_count, Effect*
+///   Node   = str id, u8 kind_tag, Props props, u32 child_count, Node*, u8 event_count, u8 event_tag*
+///   Props  = u32 count, (str key, u8 value_tag, value)*
+///   value  = tag 1 bool(u8 0/1) | 2 u64 | 3 i64 | 4 str | 5 bytes | 6 str-list
+///            | 7 u64-list | 8 table(Props*) | 9 nested(Props as Prop*)
+///   str    = u32 byte_len, UTF-8 bytes
+///   Effect = u64 request_id, str kind, u32 timeout_ms, str scope, Props payload
+///   Event  = u8 version, str node, u8 event_tag, Props payload
+///   Host   = Props (platform, locale, appearance, text_scale, reduce_motion, high_contrast)
+namespace serum.core
+
+priv fn put_str(mut out: Vec<u8>, s: str) {
+    out.push_u32_le(s.len().to_u32())
+    out.push_bytes(std.bytes.of_str(s))
+}
+
+pub fn put_props(mut out: Vec<u8>, p: Props) {
+    out.push_u32_le(p.entries.len().to_u32())
+    for i in 0..p.entries.len() {
+        put_str(mut out, p.entries[i].key)
+        match p.entries[i].value {
+            .Bool(b) => {
+                out.push_byte(1)
+                out.push_byte(if b { 1 } else { 0 })
+            }
+            .U64(v) => {
+                out.push_byte(2)
+                out.push_u64_le(v)
+            }
+            .I64(v) => {
+                out.push_byte(3)
+                out.push_u64_le(v.to_u64())
+            }
+            .Str(s) => {
+                out.push_byte(4)
+                put_str(mut out, s)
+            }
+            .Bytes(b) => {
+                out.push_byte(5)
+                out.push_u32_le(b.len().to_u32())
+                out.push_bytes(b)
+            }
+            .StrList(xs) => {
+                out.push_byte(6)
+                out.push_u32_le(xs.len().to_u32())
+                for j in 0..xs.len() { put_str(mut out, xs[j]) }
+            }
+            .U64List(xs) => {
+                out.push_byte(7)
+                out.push_u32_le(xs.len().to_u32())
+                for j in 0..xs.len() { out.push_u64_le(xs[j]) }
+            }
+            .Table(rows) => {
+                out.push_byte(8)
+                out.push_u32_le(rows.len().to_u32())
+                for j in 0..rows.len() { put_props(mut out, rows[j]) }
+            }
+            .Nested(entries) => {
+                out.push_byte(9)
+                put_props(mut out, Props { entries: entries.clone() })
+            }
+        }
+    }
+}
+
+pub fn put_node(mut out: Vec<u8>, n: Node) {
+    put_str(mut out, n.id)
+    out.push_byte(NodeKind.tag(n.kind))
+    put_props(mut out, n.props)
+    out.push_u32_le(n.children.len().to_u32())
+    for i in 0..n.children.len() {
+        put_node(mut out, n.children[i])
+    }
+    out.push_byte(n.events.len().to_u8())
+    for i in 0..n.events.len() {
+        out.push_byte(EventKind.tag(n.events[i]))
+    }
+}
+
+pub fn put_effect(mut out: Vec<u8>, e: Effect) {
+    out.push_u64_le(e.request_id)
+    put_str(mut out, e.kind)
+    out.push_u32_le(e.timeout_ms.to_u32())
+    put_str(mut out, e.scope)
+    put_props(mut out, e.payload)
+}
+
+pub fn put_frame(mut out: Vec<u8>, f: Frame) {
+    out.push_byte(f.version)
+    out.push_u64_le(f.sequence)
+    put_node(mut out, f.root)
+    out.push_u32_le(f.effects.len().to_u32())
+    for i in 0..f.effects.len() {
+        put_effect(mut out, f.effects[i])
+    }
+}
+
+pub fn encode_frame(f: Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    put_frame(mut out, f)
+    out
+}
+
+/// Validate first, then append the encoded frame. `out` stays empty on fault.
+pub fn encode_frame_into(f: Frame, mut out: Vec<u8>) -> () fails { Fault } {
+    validate_frame(f)?
+    put_frame(mut out, f)
+}
+
+pub fn encode_event(e: Event) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_byte(e.version)
+    put_str(mut out, e.node)
+    out.push_byte(EventKind.tag(e.kind))
+    put_props(mut out, e.payload)
+    out
+}
+
+pub fn encode_host_info(h: HostInfo) -> Vec<u8> {
+    let p = Props.new()
+    p.add_str("platform", h.platform)
+    p.add_str("locale", h.locale)
+    p.add_str("appearance", h.appearance)
+    p.add_u64("text_scale", h.text_scale)
+    p.add_bool("reduce_motion", h.reduce_motion)
+    p.add_bool("high_contrast", h.high_contrast)
+    let out: Vec<u8> = []
+    put_props(mut out, p)
+    out
+}
+
+// --- Reader helpers ---------------------------------------------------------
+
+priv fn need_u8(mut r: std.bytes.Reader) -> u8 fails { Fault } {
+    let at = r.pos()
+    let .Some(v) = r.u8() else { fail Fault { kind: .Truncated, at } }
+    v
+}
+
+priv fn need_bool(mut r: std.bytes.Reader) -> bool fails { Fault } {
+    let at = r.pos()
+    let b = need_u8(mut r)?
+    if b == 0 { false } else if b == 1 { true } else { fail Fault { kind: .BadBool, at } }
+}
+
+priv fn need_u32(mut r: std.bytes.Reader) -> u32 fails { Fault } {
+    let at = r.pos()
+    let .Some(v) = r.u32_le() else { fail Fault { kind: .Truncated, at } }
+    v
+}
+
+priv fn need_u64(mut r: std.bytes.Reader) -> u64 fails { Fault } {
+    let at = r.pos()
+    let .Some(v) = r.u64_le() else { fail Fault { kind: .Truncated, at } }
+    v
+}
+
+priv fn need_raw(mut r: std.bytes.Reader, n: u64) -> Vec<u8> fails { Fault } {
+    let at = r.pos()
+    if n > r.remaining() { fail Fault { kind: .Truncated, at } }
+    let .Some(b) = r.take(n) else { fail Fault { kind: .Truncated, at } }
+    b.to_vec()
+}
+
+priv fn need_str(mut r: std.bytes.Reader) -> str fails { Fault } {
+    let n = need_u32(mut r)?.to_u64()
+    let at = r.pos()
+    if n > r.remaining() { fail Fault { kind: .Truncated, at } }
+    let .Some(b) = r.take(n) else { fail Fault { kind: .Truncated, at } }
+    let s = std.text.from_utf8_slice(b) catch { _ => fail Fault { kind: .BadUtf8, at } }
+    s
+}
+
+priv fn need_bytes(mut r: std.bytes.Reader) -> Vec<u8> fails { Fault } {
+    let n = need_u32(mut r)?.to_u64()
+    need_raw(mut r, n)?
+}
+
+priv fn need_str_list(mut r: std.bytes.Reader) -> Vec<str> fails { Fault } {
+    let count = need_u32(mut r)?.to_u64()
+    let at = r.pos()
+    if count > r.remaining() { fail Fault { kind: .Truncated, at } }
+    let xs: Vec<str> = []
+    for _ in 0..count { xs.push(need_str(mut r)?) }
+    xs
+}
+
+priv fn need_u64_list(mut r: std.bytes.Reader) -> Vec<u64> fails { Fault } {
+    let count = need_u32(mut r)?.to_u64()
+    let at = r.pos()
+    if count > r.remaining() / 8 { fail Fault { kind: .Truncated, at } }
+    let xs: Vec<u64> = []
+    for _ in 0..count { xs.push(need_u64(mut r)?) }
+    xs
+}
+
+priv fn need_props_depth(mut r: std.bytes.Reader, depth: u64) -> Props fails { Fault } {
+    let at = r.pos()
+    if depth > MAX_PROPS_DEPTH { fail Fault { kind: .BadLength, at } }
+    let count = need_u32(mut r)?.to_u64()
+    if count > r.remaining() { fail Fault { kind: .Truncated, at: r.pos() } }
+    let entries: Vec<Prop> = []
+    for _ in 0..count {
+        let key = need_str(mut r)?
+        let value = need_prop_value(mut r, depth)?
+        entries.push(Prop { key, value })
+    }
+    Props { entries }
+}
+
+pub fn decode_props(bytes: [u8]) -> Props fails { Fault } {
+    let r = std.bytes.Reader.new(bytes)
+    let p = need_props_depth(mut r, 0)?
+    if !r.is_empty() { fail Fault { kind: .TrailingBytes, at: r.pos() } }
+    p
+}
+
+priv fn need_prop_value(mut r: std.bytes.Reader, depth: u64) -> PropValue fails { Fault } {
+    let tag_at = r.pos()
+    let tag = need_u8(mut r)?
+    if tag == 1 {
+        .Bool(need_bool(mut r)?)
+    } else if tag == 2 {
+        .U64(need_u64(mut r)?)
+    } else if tag == 3 {
+        .I64(need_u64(mut r)?.to_i64())
+    } else if tag == 4 {
+        .Str(need_str(mut r)?)
+    } else if tag == 5 {
+        .Bytes(need_bytes(mut r)?)
+    } else if tag == 6 {
+        .StrList(need_str_list(mut r)?)
+    } else if tag == 7 {
+        .U64List(need_u64_list(mut r)?)
+    } else if tag == 8 {
+        let at = r.pos()
+        if depth + 1 > MAX_PROPS_DEPTH { fail Fault { kind: .BadLength, at } }
+        let count = need_u32(mut r)?.to_u64()
+        if count > r.remaining() { fail Fault { kind: .Truncated, at: r.pos() } }
+        let rows: Vec<Props> = []
+        for _ in 0..count {
+            rows.push(need_props_depth(mut r, depth + 1)?)
+        }
+        .Table(rows)
+    } else if tag == 9 {
+        let nested = need_props_depth(mut r, depth + 1)?
+        .Nested(nested.entries)
+    } else {
+        fail Fault { kind: .BadTag, at: tag_at }
+    }
+}
+
+priv fn need_node(mut r: std.bytes.Reader, depth: u64) -> Node fails { Fault } {
+    let at = r.pos()
+    if depth > MAX_NODE_DEPTH { fail Fault { kind: .BadLength, at } }
+    let id = need_str(mut r)?
+    let tag_at = r.pos()
+    let tag = need_u8(mut r)?
+    let .Some(kind) = node_kind_from_tag(tag) else { fail Fault { kind: .BadTag, at: tag_at } }
+    let props = need_props_depth(mut r, 0)?
+    let child_count = need_u32(mut r)?.to_u64()
+    if child_count > r.remaining() { fail Fault { kind: .Truncated, at: r.pos() } }
+    let children: Vec<Node> = []
+    for _ in 0..child_count {
+        children.push(need_node(mut r, depth + 1)?)
+    }
+    let event_count = need_u8(mut r)?.to_u64()
+    let events: Vec<EventKind> = []
+    for _ in 0..event_count {
+        let eat = r.pos()
+        let etag = need_u8(mut r)?
+        let .Some(ev) = event_kind_from_tag(etag) else { fail Fault { kind: .BadTag, at: eat } }
+        events.push(ev)
+    }
+    Node { id, kind, props, children, events }
+}
+
+priv fn need_effect(mut r: std.bytes.Reader) -> Effect fails { Fault } {
+    let request_id = need_u64(mut r)?
+    let kind = need_str(mut r)?
+    let timeout_ms = need_u32(mut r)?.to_u64()
+    let scope = need_str(mut r)?
+    let payload = need_props_depth(mut r, 0)?
+    Effect { request_id, kind, timeout_ms, scope, payload }
+}
+
+pub fn decode_event(bytes: [u8]) -> Event fails { Fault } {
+    let r = std.bytes.Reader.new(bytes)
+    let ver_at = r.pos()
+    let version = need_u8(mut r)?
+    if version != PROTOCOL_VERSION { fail Fault { kind: .BadVersion, at: ver_at } }
+    let node = need_str(mut r)?
+    let kind_at = r.pos()
+    let tag = need_u8(mut r)?
+    let .Some(kind) = event_kind_from_tag(tag) else { fail Fault { kind: .BadTag, at: kind_at } }
+    let payload = need_props_depth(mut r, 0)?
+    if !r.is_empty() { fail Fault { kind: .TrailingBytes, at: r.pos() } }
+    Event { version, node, kind, payload }
+}
+
+pub fn decode_frame(bytes: [u8]) -> Frame fails { Fault } {
+    let r = std.bytes.Reader.new(bytes)
+    let ver_at = r.pos()
+    let version = need_u8(mut r)?
+    if version != PROTOCOL_VERSION { fail Fault { kind: .BadVersion, at: ver_at } }
+    let sequence = need_u64(mut r)?
+    let root = need_node(mut r, 0)?
+    let effect_count = need_u32(mut r)?.to_u64()
+    if effect_count > r.remaining() { fail Fault { kind: .Truncated, at: r.pos() } }
+    let effects: Vec<Effect> = []
+    for _ in 0..effect_count {
+        effects.push(need_effect(mut r)?)
+    }
+    if !r.is_empty() { fail Fault { kind: .TrailingBytes, at: r.pos() } }
+    let frame = Frame { version, sequence, root, effects }
+    validate_frame(frame)?
+    frame
+}
+
+pub fn decode_host_info(bytes: [u8]) -> HostInfo fails { Fault } {
+    let p = decode_props(bytes)?
+    let .Some(platform) = p.str_value("platform") else { fail Fault { kind: .BadHostInfo, at: 0 } }
+    if platform.len() == 0 { fail Fault { kind: .BadHostInfo, at: 0 } }
+    let locale = p.str_value("locale") ?? "en-US".clone()
+    if locale.len() == 0 { fail Fault { kind: .BadHostInfo, at: 0 } }
+    let appearance = p.str_value("appearance") ?? APPEARANCE_LIGHT.clone()
+    if appearance != APPEARANCE_LIGHT && appearance != APPEARANCE_DARK {
+        fail Fault { kind: .BadHostInfo, at: 0 }
+    }
+    let text_scale = p.u64_value("text_scale") ?? 100
+    if text_scale < 50 || text_scale > 300 { fail Fault { kind: .BadHostInfo, at: 0 } }
+    let reduce_motion = p.bool_value("reduce_motion") ?? false
+    let high_contrast = p.bool_value("high_contrast") ?? false
+    HostInfo { platform, locale, appearance, text_scale, reduce_motion, high_contrast }
+}
