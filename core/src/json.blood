@@ -1,0 +1,167 @@
+/// JSON dump for frames, events and trees (debug tree inspector, F9).
+namespace serum.core
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10 { '0' + v } else { 'a' + (v - 10) }
+}
+
+priv fn json_escape(mut out: Vec<u8>, s: str) {
+    out.push_byte('"')
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' {
+            out.push_byte('\\')
+            out.push_byte('"')
+        } else if c == '\\' {
+            out.push_byte('\\')
+            out.push_byte('\\')
+        } else if c == '\n' {
+            out.push_byte('\\')
+            out.push_byte('n')
+        } else if c == '\r' {
+            out.push_byte('\\')
+            out.push_byte('r')
+        } else if c == '\t' {
+            out.push_byte('\\')
+            out.push_byte('t')
+        } else if c < 0x20 {
+            out.push_byte('\\')
+            out.push_byte('u')
+            out.push_byte('0')
+            out.push_byte('0')
+            out.push_byte(hex_digit(c >> 4))
+            out.push_byte(hex_digit(c & 15))
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.push_byte('"')
+}
+
+priv fn json_bytes_hex(mut out: Vec<u8>, b: Vec<u8>) {
+    out.push_bytes(std.bytes.of_str("hex:"))
+    for i in 0..b.len() {
+        let c = b[i]
+        out.push_byte(hex_digit(c >> 4))
+        out.push_byte(hex_digit(c & 15))
+    }
+}
+
+pub fn json_props(mut out: Vec<u8>, p: Props, redact_secret: bool) {
+    out.push_byte('{')
+    for i in 0..p.entries.len() {
+        if i > 0 { out.push_byte(',') }
+        json_escape(mut out, p.entries[i].key)
+        out.push_byte(':')
+        if redact_secret && p.entries[i].key == "value" {
+            json_escape(mut out, "<redacted>")
+        } else {
+            json_prop_value(mut out, p.entries[i].value)
+        }
+    }
+    out.push_byte('}')
+}
+
+pub fn json_prop_value(mut out: Vec<u8>, v: PropValue) {
+    match v {
+        .Bool(b) => out.push_bytes(std.bytes.of_str(if b { "true" } else { "false" }))
+        .U64(n) => out.push_bytes(std.bytes.of_str("${n}"))
+        .I64(n) => out.push_bytes(std.bytes.of_str("${n}"))
+        .Str(s) => json_escape(mut out, s)
+        .Bytes(b) => json_bytes_hex(mut out, b)
+        .StrList(xs) => {
+            out.push_byte('[')
+            for j in 0..xs.len() {
+                if j > 0 { out.push_byte(',') }
+                json_escape(mut out, xs[j])
+            }
+            out.push_byte(']')
+        }
+        .U64List(xs) => {
+            out.push_byte('[')
+            for j in 0..xs.len() {
+                if j > 0 { out.push_byte(',') }
+                out.push_bytes(std.bytes.of_str("${xs[j]}"))
+            }
+            out.push_byte(']')
+        }
+        .Table(rows) => {
+            out.push_byte('[')
+            for j in 0..rows.len() {
+                if j > 0 { out.push_byte(',') }
+                json_props(mut out, rows[j], false)
+            }
+            out.push_byte(']')
+        }
+        .Nested(entries) => json_props(mut out, Props { entries: entries.clone() }, false)
+    }
+}
+
+pub fn json_node(mut out: Vec<u8>, n: Node) {
+    out.push_bytes(std.bytes.of_str("{\"id\":"))
+    json_escape(mut out, n.id)
+    out.push_bytes(std.bytes.of_str(",\"type\":"))
+    json_escape(mut out, NodeKind.name(n.kind))
+    out.push_bytes(std.bytes.of_str(",\"props\":"))
+    json_props(mut out, n.props, false)
+    out.push_bytes(std.bytes.of_str(",\"children\":["))
+    for i in 0..n.children.len() {
+        if i > 0 { out.push_byte(',') }
+        json_node(mut out, n.children[i])
+    }
+    out.push_bytes(std.bytes.of_str("],\"events\":["))
+    for i in 0..n.events.len() {
+        if i > 0 { out.push_byte(',') }
+        json_escape(mut out, EventKind.name(n.events[i]))
+    }
+    out.push_bytes(std.bytes.of_str("]}"))
+}
+
+pub fn json_effect(mut out: Vec<u8>, e: Effect) {
+    out.push_bytes(std.bytes.of_str("{\"request_id\":"))
+    out.push_bytes(std.bytes.of_str("${e.request_id}"))
+    out.push_bytes(std.bytes.of_str(",\"type\":"))
+    json_escape(mut out, e.kind)
+    out.push_bytes(std.bytes.of_str(",\"timeout_ms\":"))
+    out.push_bytes(std.bytes.of_str("${e.timeout_ms}"))
+    out.push_bytes(std.bytes.of_str(",\"scope\":"))
+    json_escape(mut out, e.scope)
+    out.push_bytes(std.bytes.of_str(",\"payload\":"))
+    json_props(mut out, e.payload, is_secret_effect(e.kind))
+    out.push_byte('}')
+}
+
+pub fn json_frame_body(mut out: Vec<u8>, sequence: u64, root: Node, effects: [Effect]) {
+    out.push_bytes(std.bytes.of_str("{\"version\":${PROTOCOL_VERSION},\"sequence\":${sequence},\"root\":"))
+    json_node(mut out, root)
+    out.push_bytes(std.bytes.of_str(",\"effects\":["))
+    for i in 0..effects.len() {
+        if i > 0 { out.push_byte(',') }
+        json_effect(mut out, effects[i])
+    }
+    out.push_bytes(std.bytes.of_str("]}"))
+}
+
+pub fn frame_json(f: Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    json_frame_body(mut out, f.sequence, f.root, f.effects)
+    out
+}
+
+pub fn node_json(n: Node) -> Vec<u8> {
+    let out: Vec<u8> = []
+    json_node(mut out, n)
+    out
+}
+
+pub fn event_json(e: Event) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str("{\"version\":${e.version},\"node\":"))
+    json_escape(mut out, e.node)
+    out.push_bytes(std.bytes.of_str(",\"kind\":"))
+    json_escape(mut out, EventKind.name(e.kind))
+    out.push_bytes(std.bytes.of_str(",\"payload\":"))
+    json_props(mut out, e.payload, false)
+    out.push_byte('}')
+    out
+}
